@@ -731,7 +731,11 @@ class TransactionUtil extends Util
 
             foreach ($sell_lines as $line) {
                 if ($adjust_qty) {
-                    $this->adjustQuantity($location_id, $line->product_id, $line->variation_id, $line->quantity);
+                    // Return already restored quantity_returned; only put back what is still deducted
+                    $restore_qty = (float) $line->quantity - (float) ($line->quantity_returned ?? 0);
+                    if ($restore_qty != 0.0) {
+                        $this->adjustQuantity($location_id, $line->product_id, $line->variation_id, $restore_qty);
+                    }
                 }
 
                 //Update purchase order line quantity received
@@ -758,17 +762,29 @@ class TransactionUtil extends Util
      */
     private function adjustQuantity($location_id, $product_id, $variation_id, $increment_qty)
     {
-        if ($increment_qty != 0) {
-            $enable_stock = Product::withTrashed()->find($product_id)->enable_stock;
-
-            if ($enable_stock == 1) {
-                //Adjust Quantity in variations location table
-                VariationLocationDetails::where('variation_id', $variation_id)
-                ->where('product_id', $product_id)
-                ->where('location_id', $location_id)
-                ->increment('qty_available', $increment_qty);
-            }
+        if ($increment_qty == 0) {
+            return;
         }
+
+        $product = Product::withTrashed()->find($product_id);
+        if (empty($product) || (int) $product->enable_stock !== 1) {
+            return;
+        }
+
+        // Must mirror decreaseProductQuantity / updateProductQuantity:
+        // create VLD row if missing, and push cross-store reverse delta.
+        // Plain increment() silently does nothing when no matching VLD row exists,
+        // which leaves stock stuck after sale delete (e.g. 0 → -1 → stays -1).
+        $productUtil = new ProductUtil();
+        $productUtil->updateProductQuantity(
+            $location_id,
+            $product_id,
+            $variation_id,
+            $increment_qty,
+            0,
+            null,
+            false
+        );
     }
 
     /**

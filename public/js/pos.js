@@ -2281,6 +2281,49 @@ $(document).ready(function() {
         });
     });
 
+    // Delete current sale from POS edit footer (was missing handler → stock never reverted)
+    $(document).on('click', 'button.js-pos-delete, #pos-delete', function(e) {
+        e.preventDefault();
+        var $btn = $(this);
+        if ($btn.prop('disabled')) {
+            return;
+        }
+        var actionMatch = ($('#edit_pos_sell_form').attr('action') || '').match(/\/(\d+)(?:\?|$)/);
+        var tid =
+            $('[data-transaction_id]').first().data('transaction_id') ||
+            (actionMatch ? actionMatch[1] : null);
+        if (!tid) {
+            toastr.error(LANG.something_went_wrong || 'Sale id not found');
+            return;
+        }
+        swal({
+            title: LANG.sure,
+            icon: 'warning',
+            buttons: true,
+            dangerMode: true,
+        }).then(willDelete => {
+            if (!willDelete) {
+                return;
+            }
+            $.ajax({
+                method: 'DELETE',
+                url: (window.base_path || '') + '/pos/' + tid,
+                dataType: 'json',
+                success: function(result) {
+                    if (result.success == true) {
+                        toastr.success(result.msg);
+                        window.location = (window.base_path || '') + '/pos/create';
+                    } else {
+                        toastr.error(result.msg);
+                    }
+                },
+                error: function() {
+                    toastr.error(LANG.something_went_wrong || 'Something went wrong');
+                },
+            });
+        });
+    });
+
     // Always create draft/quote on the create endpoint (not update of a retrieved parked sale)
     function pos_create_url_for_draft_or_quote() {
         var $addForm = $('#add_pos_sell_form');

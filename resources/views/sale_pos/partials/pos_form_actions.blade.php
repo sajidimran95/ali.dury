@@ -12,7 +12,7 @@
                     <button type="button" class="tw-leading-none tw-whitespace-nowrap tw-font-bold tw-text-red-600 tw-cursor-pointer tw-text-xs md:tw-text-sm tw-bg-white tw-border-2 tw-border-red-400 tw-p-2 tw-rounded-md tw-w-[5.5rem] tw-flex tw-flex-row tw-items-center tw-justify-center tw-gap-1 active:tw-scale-95 tw-transition-transform js-pos-cancel"> <i
                             class="fas fa-window-close"></i> @lang('sale.cancel')</button>
                 @else
-                    <button type="button" class="btn-danger tw-dw-btn hide tw-dw-btn-xs js-pos-delete" id="pos-delete"
+                    <button type="button" class="btn-danger tw-dw-btn tw-dw-btn-xs js-pos-delete" id="pos-delete"
                         @if (!empty($only_payment)) disabled @endif> <i class="fas fa-trash-alt"></i>
                         @lang('messages.delete')</button>
                 @endif
@@ -41,7 +41,7 @@
                                 class="fas fa-window-close"></i> @lang('sale.cancel')</button>
                     @else
                         <button type="button"
-                            class="tw-leading-none tw-whitespace-nowrap tw-font-bold tw-text-white tw-cursor-pointer tw-text-xs md:tw-text-sm tw-bg-red-600 tw-p-2 tw-rounded-md tw-w-[8.5rem] tw-flex tw-flex-row tw-items-center tw-justify-center tw-gap-1 hide active:tw-scale-95 tw-transition-transform js-pos-delete"
+                            class="tw-leading-none tw-whitespace-nowrap tw-font-bold tw-text-white tw-cursor-pointer tw-text-xs md:tw-text-sm tw-bg-red-600 tw-p-2 tw-rounded-md tw-w-[8.5rem] tw-flex tw-flex-row tw-items-center tw-justify-center tw-gap-1 active:tw-scale-95 tw-transition-transform js-pos-delete"
                             @if (!empty($only_payment)) disabled @endif> <i
                                 class="fas fa-trash-alt"></i> @lang('messages.delete')</button>
                     @endif
