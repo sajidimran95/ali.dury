@@ -5555,7 +5555,9 @@ function calculate_billing_details(price_total) {
     var shown_total = total_payable_rounded * curr_exchange_rate;
     $('span#total_payable').text(__currency_trans_from_en(shown_total, false));
 
+    // Same rounded total on POS strip + pay modal (e.g. 1026.02 → 1027)
     $('span.total_payable_span').text(__currency_trans_from_en(total_payable_rounded, true));
+    $('#pos_total_payable_display').text(__currency_trans_from_en(total_payable_rounded, false));
 
     // Create: 1 row = full payable; multi-row keep 1st/earlier, update last only.
     // Edit: fill first when empty/zero.

@@ -122,6 +122,15 @@
 				<input type="hidden" name="round_off_amount" id="round_off_amount" value=0>
 			</div>
 		@endif
+
+		{{-- Final payable (after round) — same number as completed invoice --}}
+		<div class="pos_totals_cell pos-totals-grand">
+			<span class="pos_totals_label">
+				<span class="mobile-only">TOTAL</span>
+				<span class="desktop-only">@lang('sale.total_payable')</span>
+			</span>
+			<span class="pos_totals_value total_payable_span" id="pos_total_payable_display">0</span>
+		</div>
 	</div>
 
 	{{-- Subtotal hero (Lightspeed style) --}}
@@ -262,6 +271,15 @@
 	}
 	.pos_form_totals .pos_totals_value--danger { color: #dc2626; }
 	.pos_form_totals .pos_totals_value--loyalty { color: #8b5cf6; }
+	.pos_form_totals .pos-totals-grand .pos_totals_label {
+		font-weight: 700;
+		color: #0f172a;
+	}
+	.pos_form_totals .pos-totals-grand .pos_totals_value {
+		font-weight: 800;
+		font-size: 16px;
+		color: #0f172a;
+	}
 	.pos_form_totals .pos_totals_edit {
 		cursor: pointer;
 		font-size: 9px;
