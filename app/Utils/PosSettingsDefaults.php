@@ -102,6 +102,7 @@ class PosSettingsDefaults
             'cmmsn_calculation_type' => 'invoice_value',
             'enable_cash_denomination_on' => 'pos_screen',
             'amount_rounding_method' => null,
+            'amount_round_up_cents' => 45,
             'display_screen_heading' => null,
             'cash_denominations' => null,
             'razor_pay_key_id' => null,

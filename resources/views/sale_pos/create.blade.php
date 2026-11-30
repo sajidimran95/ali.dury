@@ -4,7 +4,13 @@
 
 @section('content')
     <section class="content no-print">
-        <input type="hidden" id="amount_rounding_method" value="{{ $pos_settings['amount_rounding_method'] ?? '' }}">
+        @php
+            $__arm = $pos_settings['amount_rounding_method'] ?? '';
+            if ((string) $__arm === '45') { $__arm = 'cents'; }
+            $__arc = !empty($pos_settings['amount_round_up_cents']) ? (int) $pos_settings['amount_round_up_cents'] : 45;
+        @endphp
+        <input type="hidden" id="amount_rounding_method" value="{{ $__arm }}">
+        <input type="hidden" id="amount_round_up_cents" value="{{ $__arc }}">
         <input type="hidden" id="pos_defer_product_list" value="0">
         @if (!empty($pos_settings['allow_overselling']))
             <input type="hidden" id="is_overselling_allowed">

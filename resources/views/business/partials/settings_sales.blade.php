@@ -54,14 +54,30 @@
         <div class="col-sm-4">
             <div class="form-group">
                 {!! Form::label('amount_rounding_method', __('lang_v1.amount_rounding_method') . ':') !!} @show_tooltip(__('lang_v1.amount_rounding_method_help'))
+                @php
+                    $rounding_method_val = $pos_settings['amount_rounding_method'] ?? null;
+                    // Legacy static "45" → dynamic cents method
+                    if ((string) $rounding_method_val === '45') {
+                        $rounding_method_val = 'cents';
+                    }
+                @endphp
                 {!! Form::select('pos_settings[amount_rounding_method]', 
                 [ 
-                    '1' =>  __('lang_v1.round_to_nearest_whole_number'), 
+                    '1' =>  __('lang_v1.round_to_nearest_whole_number'),
+                    'cents' =>  __('lang_v1.round_by_cents_threshold'),
                     '0.05' =>  __('lang_v1.round_to_nearest_decimal', ['multiple' => 0.05]), 
                     '0.1' =>  __('lang_v1.round_to_nearest_decimal', ['multiple' => 0.1]),
                     '0.5' =>  __('lang_v1.round_to_nearest_decimal', ['multiple' => 0.5])
                 ], 
-                !empty($pos_settings['amount_rounding_method']) ? $pos_settings['amount_rounding_method'] : null, ['class' => 'form-control select2', 'style' => 'width: 100%;', 'placeholder' => __('lang_v1.none')]); !!}
+                $rounding_method_val, ['class' => 'form-control select2', 'id' => 'amount_rounding_method', 'style' => 'width: 100%;', 'placeholder' => __('lang_v1.none')]); !!}
+            </div>
+        </div>
+        <div class="col-sm-4" id="amount_round_up_cents_wrap" style="@if(($rounding_method_val ?? '') !== 'cents') display:none; @endif">
+            <div class="form-group">
+                {!! Form::label('amount_round_up_cents', __('lang_v1.amount_round_up_cents') . ':') !!} @show_tooltip(__('lang_v1.amount_round_up_cents_help'))
+                {!! Form::number('pos_settings[amount_round_up_cents]', 
+                    !empty($pos_settings['amount_round_up_cents']) ? (int) $pos_settings['amount_round_up_cents'] : 45, 
+                    ['class' => 'form-control', 'id' => 'amount_round_up_cents', 'min' => 1, 'max' => 99, 'step' => 1]); !!}
             </div>
         </div>
 

@@ -678,20 +678,41 @@ function __getUnitMultiplier(row){
     }
 }
 
-//Rounds a number to the nearest given multiple
-function __round(number, multiple = 0){
+//Rounds a number to the nearest given multiple / method.
+// method: 1 = always ceil whole; 'cents' = whole dollar using cents_threshold (dynamic from settings);
+// numeric 0.05/0.1/0.5 = nearest multiple. Legacy method '45' treated as cents@45.
+function __round(number, method = 0, cents_threshold = null){
 
     rounded_number = number;
-    if(multiple > 0) {
-        // Whole number: always round UP (35.20 → 36). Decimals: nearest multiple.
-        if (Number(multiple) === 1) {
-            var n = parseFloat(number) || 0;
+    var method_str = (method === null || method === undefined) ? '' : String(method).trim();
+    if(method_str !== '' && method_str !== '0' && method_str !== 'none') {
+        var n = parseFloat(number) || 0;
+        // Whole number: always round UP (35.20 → 36).
+        if (method_str === '1' || Number(method_str) === 1) {
             rounded_number = (Math.abs(n - Math.round(n)) < 0.0000001)
                 ? Math.round(n)
                 : Math.ceil(n - 0.0000001);
+        // Dynamic cents threshold (settings): ≥threshold up, below down
+        } else if (method_str === 'cents' || method_str === '45') {
+            var threshold = parseInt(cents_threshold, 10);
+            if (isNaN(threshold) || threshold < 1 || threshold > 99) {
+                threshold = (typeof jQuery !== 'undefined' && $('#amount_round_up_cents').length)
+                    ? parseInt($('#amount_round_up_cents').val(), 10)
+                    : 45;
+            }
+            if (isNaN(threshold) || threshold < 1 || threshold > 99) {
+                threshold = 45;
+            }
+            var money = Math.round(n * 100) / 100;
+            var whole = Math.floor(money + 1e-9);
+            var cents = Math.round((money - whole) * 100);
+            rounded_number = cents >= threshold ? whole + 1 : whole;
         } else {
-            x = new Decimal(number)
-            rounded_number = x.toNearest(multiple);
+            var multiple = parseFloat(method_str);
+            if (multiple > 0) {
+                x = new Decimal(number)
+                rounded_number = x.toNearest(multiple);
+            }
         }
     }
 

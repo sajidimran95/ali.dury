@@ -117,7 +117,17 @@
 
     $(document).ready(function(){
 
-    
+        function toggleAmountRoundUpCents() {
+            var method = $('#amount_rounding_method').val();
+            if (method === 'cents' || method === '45') {
+                $('#amount_round_up_cents_wrap').show();
+            } else {
+                $('#amount_round_up_cents_wrap').hide();
+            }
+        }
+        toggleAmountRoundUpCents();
+        $(document).on('change', '#amount_rounding_method', toggleAmountRoundUpCents);
+
         $('#test_email_btn').click( function() {
             var data = {
                 mail_driver: $('#mail_driver').val(),

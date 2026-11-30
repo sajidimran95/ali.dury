@@ -5,20 +5,35 @@
 				<span class="input-group-addon">
 					<i class="fa fa-user"></i>
 				</span>
+				@php
+					$edit_contact = $transaction->contact;
+					$edit_customer_name = trim(($edit_contact->supplier_business_name ?? '') ?: ($edit_contact->name ?? ''));
+					$edit_cg = null;
+					if (!empty($edit_contact->customer_group_id)) {
+						$edit_cg = \App\CustomerGroup::find($edit_contact->customer_group_id);
+					}
+				@endphp
 				<input type="hidden" id="default_customer_id" 
-				value="{{ $transaction->contact->id }}" >
+				value="{{ $edit_contact->id }}" >
 				<input type="hidden" id="default_customer_name" 
-				value="{{ trim($transaction->contact->supplier_business_name ?: $transaction->contact->name) }}" >
+				value="{{ $edit_customer_name }}" >
 				<input type="hidden" id="default_customer_balance" 
-				value="{{$transaction->contact->balance}}" >
+				value="{{$edit_contact->balance}}" >
 				<input type="hidden" id="default_customer_address" 
-				value="{{ $transaction->contact->shipping_address ?? '' }}" >
-				@if(!empty($transaction->contact->price_calculation_type) && $transaction->contact->price_calculation_type == 'selling_price_group')
+				value="{{ $edit_contact->shipping_address ?? '' }}" >
+				{{-- Keep original invoice customer so re-select of same customer does not reprice cart --}}
+				<input type="hidden" id="original_customer_id" value="{{ $edit_contact->id }}">
+				<input type="hidden" id="pos_edit_preserve_prices" value="1">
+				@if(!empty($edit_cg) && ($edit_cg->price_calculation_type ?? '') === 'selling_price_group' && !empty($edit_cg->selling_price_group_id))
 					<input type="hidden" id="default_selling_price_group" 
-				value="{{ $transaction->contact->selling_price_group_id ?? '' }}" >
+				value="{{ $edit_cg->selling_price_group_id }}" >
+				@elseif(!empty($transaction->selling_price_group_id))
+					<input type="hidden" id="default_selling_price_group" 
+				value="{{ $transaction->selling_price_group_id }}" >
 				@endif
+				{{-- Pre-select contact in HTML so Select2 shows customer before JS runs --}}
 				{!! Form::select('contact_id', 
-					[], null, ['class' => 'form-control mousetrap', 'id' => 'customer_id', 'placeholder' => 'Add a customer', 'required']); !!}
+					[$edit_contact->id => $edit_customer_name], $edit_contact->id, ['class' => 'form-control mousetrap', 'id' => 'customer_id', 'placeholder' => 'Add a customer', 'required']); !!}
 				<span class="input-group-btn">
 					<button type="button" id="pos_customer_reset_walkin" class="btn btn-default bg-white btn-flat hide" title="Reset to Walk-In Customer"><i class="fas fa-undo text-primary fa-lg"></i></button>
 					<button type="button" class="btn btn-default bg-white btn-flat add_new_customer" data-name=""  @if(!auth()->user()->can('customer.create')) disabled @endif><i class="fa fa-plus-circle text-primary fa-lg"></i></button>

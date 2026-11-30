@@ -874,6 +874,16 @@ $(document).ready(function() {
     $('select#customer_id').select2(posCustomerSelect2Opts);
 
     $('select#customer_id').on('change', function () {
+        // Edit invoice: keep saved line prices unless customer actually changes
+        if ($('#pos_edit_preserve_prices').val() == '1') {
+            var cur = String($(this).val() || '');
+            var orig = String($('#original_customer_id').val() || '');
+            if (!cur || cur === orig) {
+                return;
+            }
+            // Different customer selected — allow group price refresh from now
+            $('#pos_edit_preserve_prices').val('0');
+        }
         if (typeof pos_schedule_cart_price_refresh === 'function') {
             pos_schedule_cart_price_refresh();
         }
@@ -1232,15 +1242,22 @@ $(document).ready(function() {
         // Apply customer group / selling price group (same as Select2 select path)
         var priceType = $btn.attr('data-price_calculation_type') || '';
         var spg = $btn.attr('data-selling_price_group_id') || '';
-        if (priceType === 'selling_price_group' && spg && $('#price_group').length) {
-            $('#price_group').val(spg).trigger('change');
-        } else if ($('#default_selling_price_group').length) {
-            $('#price_group').val($('#default_selling_price_group').val() || 0).trigger('change');
-        } else if ($('#price_group').length && String($('#default_customer_id').val()) === id) {
-            $('#price_group').val(0).trigger('change');
-        }
-        if (typeof pos_schedule_cart_price_refresh === 'function') {
-            pos_schedule_cart_price_refresh();
+        var preserveEditPrices = $('#pos_edit_preserve_prices').val() == '1';
+        var sameAsOriginal = String(id) === String($('#original_customer_id').val() || '');
+        if (!(preserveEditPrices && sameAsOriginal)) {
+            if (priceType === 'selling_price_group' && spg && $('#price_group').length) {
+                $('#price_group').val(spg).trigger('change');
+            } else if ($('#default_selling_price_group').length) {
+                $('#price_group').val($('#default_selling_price_group').val() || 0).trigger('change');
+            } else if ($('#price_group').length && String($('#default_customer_id').val()) === id) {
+                $('#price_group').val(0).trigger('change');
+            }
+            if (preserveEditPrices && !sameAsOriginal) {
+                $('#pos_edit_preserve_prices').val('0');
+            }
+            if (typeof pos_schedule_cart_price_refresh === 'function') {
+                pos_schedule_cart_price_refresh();
+            }
         }
 
         posCustPickerClose();
@@ -1356,8 +1373,16 @@ $(document).ready(function() {
             $('#price_group').change();
         }
 
-        // Re-apply group prices and line discounts for current cart
-        if (typeof pos_schedule_cart_price_refresh === 'function') {
+        // Re-apply group prices only when allowed (create, or edit after switching customer)
+        var preserveEditPrices = $('#pos_edit_preserve_prices').val() == '1';
+        var sameAsOriginal =
+            String(data.id || '') === String($('#original_customer_id').val() || '');
+        if (preserveEditPrices && sameAsOriginal) {
+            // keep invoice line prices
+        } else if (typeof pos_schedule_cart_price_refresh === 'function') {
+            if (preserveEditPrices && !sameAsOriginal) {
+                $('#pos_edit_preserve_prices').val('0');
+            }
             pos_schedule_cart_price_refresh();
         }
         //  else {
@@ -4399,6 +4424,10 @@ function pos_refresh_payment_modal() {
 
     $('select#price_group').change(function() {
         $('input#hidden_price_group').val($(this).val());
+        // Edit: don't wipe invoice prices when price group is only synced for display
+        if ($('#pos_edit_preserve_prices').val() == '1') {
+            return;
+        }
         if (typeof pos_schedule_cart_price_refresh === 'function') {
             pos_schedule_cart_price_refresh();
         }
@@ -5535,8 +5564,11 @@ function calculate_billing_details(price_total) {
 
     var total_payable = price_total + order_tax - discount + shipping_charges + packing_charge + additional_expense;
 
-    var rounding_multiple = $('#amount_rounding_method').val() ? parseFloat($('#amount_rounding_method').val()) : 0;
-    var round_off_data = __round(total_payable, rounding_multiple);
+    var rounding_method = $('#amount_rounding_method').val() || '';
+    var cents_threshold = $('#amount_round_up_cents').length
+        ? parseInt($('#amount_round_up_cents').val(), 10)
+        : null;
+    var round_off_data = __round(total_payable, rounding_method, cents_threshold);
     var total_payable_rounded = round_off_data.number;
 
     var round_off_amount = round_off_data.diff;
@@ -6132,6 +6164,7 @@ function set_default_customer() {
     var default_customer_name = $('#default_customer_name').val();
     var default_customer_balance = $('#default_customer_balance').val();
     var default_customer_address = $('#default_customer_address').val();
+    var isEditPos = $('form#edit_pos_sell_form').length > 0 || $('#pos_edit_preserve_prices').length > 0;
     var exists = default_customer_id ? $('select#customer_id option[value="' + default_customer_id + '"]').length : 0;
     if (exists == 0 && default_customer_id) {
         $('select#customer_id').append(
@@ -6148,9 +6181,14 @@ function set_default_customer() {
         $('#shipping_address').val(default_customer_address);
     }
     if (default_customer_id) {
-        $('select#customer_id')
-            .val(String(default_customer_id))
-            .trigger('change');
+        // Set value without triggering price refresh on edit load
+        $('select#customer_id').val(String(default_customer_id));
+        if (!isEditPos) {
+            $('select#customer_id').trigger('change');
+        } else {
+            // Update Select2 display only — do not reprice cart lines
+            $('select#customer_id').trigger('change.select2');
+        }
         // select2:select does not fire for programmatic default — load walk-in prev due on first paint
         if ($('.contact_due_text').length && typeof get_contact_due === 'function') {
             get_contact_due(default_customer_id);
@@ -6172,9 +6210,12 @@ function set_default_customer() {
         }, 0);
     }
 
+    // On edit, price group is already set from the transaction — do not change() refresh prices
     if ($('#default_selling_price_group').length) {
         $('#price_group').val($('#default_selling_price_group').val());
-        $('#price_group').change();
+        if (!isEditPos) {
+            $('#price_group').change();
+        }
     }
 
     //initialize tags input (tagify)
@@ -6389,6 +6430,10 @@ function calculate_discounted_unit_price(row) {
 var posCartPriceRefreshTimer = null;
 function pos_schedule_cart_price_refresh() {
     if (!posCartPriceRefreshEnabled) {
+        return;
+    }
+    // POS edit of existing invoice: keep saved unit prices until customer really changes
+    if ($('#pos_edit_preserve_prices').val() == '1') {
         return;
     }
     if (posCartPriceRefreshTimer) {

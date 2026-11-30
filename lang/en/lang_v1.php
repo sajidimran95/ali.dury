@@ -1197,8 +1197,11 @@ return [
     'private_note' => 'This is private note',
     'amount_rounding_method' => 'Amount rounding method',
     'round_to_nearest_whole_number' => 'Round up to whole number',
+    'round_by_cents_threshold' => 'Round to whole number by cents threshold',
+    'amount_round_up_cents' => 'Round up from (cents)',
+    'amount_round_up_cents_help' => 'Cents at or above this value round UP to the next dollar; below round DOWN. Example with 45: 1025.45 => 1026, 1025.44 => 1025',
     'round_to_nearest_decimal' => 'Round to nearest decimal (multiple of :multiple)',
-    'amount_rounding_method_help' => 'Example: <br><b>Round up to whole number:</b> 35.20 => 36, 2.01 => 3, 2.00 => 2 <br><b>Round to nearest 
+    'amount_rounding_method_help' => 'Example: <br><b>Round up to whole number:</b> 35.20 => 36, 2.01 => 3, 2.00 => 2 <br><b>By cents threshold (e.g. 45):</b> 1025.45 => 1026, 1025.44 => 1025 <br><b>Round to nearest 
     decimal (multiple of 0.05):</b> 2.11 => 2.10, 2.12 => 2.10, 2.13 => 2.15',
     'round_off' => 'Round Off',
     'round_off_label' => 'Round off label',

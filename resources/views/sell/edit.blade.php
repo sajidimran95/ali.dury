@@ -16,8 +16,13 @@
 </section>
 <!-- Main content -->
 <section class="content">
-<input type="hidden" id="amount_rounding_method" value="{{$pos_settings['amount_rounding_method'] ?? ''}}">
-<input type="hidden" id="amount_rounding_method" value="{{$pos_settings['amount_rounding_method'] ?? 'none'}}">
+@php
+	$__arm = $pos_settings['amount_rounding_method'] ?? '';
+	if ((string) $__arm === '45') { $__arm = 'cents'; }
+	$__arc = !empty($pos_settings['amount_round_up_cents']) ? (int) $pos_settings['amount_round_up_cents'] : 45;
+@endphp
+<input type="hidden" id="amount_rounding_method" value="{{ $__arm }}">
+<input type="hidden" id="amount_round_up_cents" value="{{ $__arc }}">
 @if(!empty($pos_settings['allow_overselling']))
 	<input type="hidden" id="is_overselling_allowed">
 @endif
@@ -697,7 +702,7 @@
 				</table>
 			</div>
 		    <div class="col-md-4 col-md-offset-8">
-		    	@if(!empty($pos_settings['amount_rounding_method']) && $pos_settings['amount_rounding_method'] > 0)
+		    	@if(!empty($pos_settings['amount_rounding_method']))
 		    	<small id="round_off"><br>(@lang('lang_v1.round_off'): <span id="round_off_text">0</span>)</small>
 				<br/>
 				<input type="hidden" name="round_off_amount" 

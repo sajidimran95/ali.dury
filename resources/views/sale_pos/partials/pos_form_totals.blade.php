@@ -112,7 +112,7 @@
 		@endif
 
 		{{-- Round-off --}}
-		@if(!empty($pos_settings['amount_rounding_method']) && $pos_settings['amount_rounding_method'] > 0)
+		@if(!empty($pos_settings['amount_rounding_method']))
 			<div class="pos_totals_cell pos-totals-optional">
 				<span class="pos_totals_label">
 					<span class="mobile-only">RND</span>
