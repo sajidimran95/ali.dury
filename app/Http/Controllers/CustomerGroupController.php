@@ -801,6 +801,62 @@ class CustomerGroupController extends Controller
     }
 
     /**
+     * Untag selected products from this group (remove variation_group_prices rows).
+     */
+    public function untagProducts(Request $request, $id)
+    {
+        if (! auth()->user()->can('customer.update')) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $request->validate([
+            'variation_ids' => 'required|array|min:1',
+        ]);
+
+        $business_id = (int) $request->session()->get('user.business_id');
+        $customer_group = CustomerGroup::where('business_id', $business_id)->findOrFail($id);
+        $price_group = $this->customerGroupService->ensurePriceGroup($customer_group);
+
+        $variation_ids = [];
+        foreach ((array) $request->input('variation_ids', []) as $v) {
+            $vid = (int) $v;
+            if ($vid > 0) {
+                $variation_ids[$vid] = $vid;
+            }
+        }
+        $variation_ids = array_values($variation_ids);
+
+        if (empty($variation_ids)) {
+            return response()->json([
+                'success' => false,
+                'msg' => __('lang_v1.please_select_products'),
+            ]);
+        }
+
+        // Only delete prices for variations that belong to this business
+        $validIds = Variation::query()
+            ->join('products as p', 'variations.product_id', '=', 'p.id')
+            ->where('p.business_id', $business_id)
+            ->whereIn('variations.id', $variation_ids)
+            ->pluck('variations.id')
+            ->all();
+
+        $removed = 0;
+        if (! empty($validIds)) {
+            $removed = VariationGroupPrice::where('price_group_id', $price_group->id)
+                ->whereIn('variation_id', $validIds)
+                ->delete();
+        }
+
+        return response()->json([
+            'success' => true,
+            'msg' => __('lang_v1.products_untagged', ['count' => $removed]),
+            'priced_count' => (int) VariationGroupPrice::where('price_group_id', $price_group->id)->count(),
+            'removed' => (int) $removed,
+        ]);
+    }
+
+    /**
      * Apply group % by scope: all_inventory | category | product.
      */
     public function applyScope(Request $request, $id)

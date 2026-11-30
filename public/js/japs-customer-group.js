@@ -262,6 +262,69 @@ $(document).ready(function () {
             }
         });
     });
+
+    $(document).on('click', '#cg_bulk_untag', function (e) {
+        e.preventDefault();
+        if (!cfg.untagProductsUrl) {
+            return;
+        }
+        var ids = selectedIdsList();
+        if (!ids.length) {
+            toastr.error(cfg.pleaseSelectProducts || cfg.selectProducts);
+            return;
+        }
+        var doUntag = function () {
+            var $btn = $('#cg_bulk_untag');
+            $btn.prop('disabled', true);
+            $.ajax({
+                method: 'POST',
+                url: cfg.untagProductsUrl,
+                dataType: 'json',
+                data: {
+                    _token: csrfToken(),
+                    variation_ids: ids
+                },
+                success: function (result) {
+                    if (result.success) {
+                        toastr.success(result.msg);
+                        changed = {};
+                        selectedProductIds = {};
+                        syncBulkSelectedCount();
+                        $('#cg_select_all_products').prop('checked', false);
+                        if (typeof result.priced_count !== 'undefined') {
+                            $('#cg_products_count').text(result.priced_count);
+                        }
+                        if (productsTable) {
+                            productsTable.ajax.reload(null, false);
+                        }
+                    } else {
+                        toastr.error(result.msg || 'Untag failed');
+                    }
+                },
+                error: function (xhr) {
+                    toastr.error((xhr.responseJSON && xhr.responseJSON.msg) || 'Untag failed');
+                },
+                complete: function () {
+                    $btn.prop('disabled', false);
+                }
+            });
+        };
+        if (typeof swal === 'function') {
+            swal({
+                title: cfg.untagConfirm || 'Untag selected products from this group?',
+                icon: 'warning',
+                buttons: true,
+                dangerMode: true
+            }).then(function (ok) {
+                if (ok) {
+                    doUntag();
+                }
+            });
+        } else if (window.confirm(cfg.untagConfirm || 'Untag selected products from this group?')) {
+            doUntag();
+        }
+    });
+
     function loadSubCategories(categoryId) {
         var $wrap = $('#cg_sub_category_wrap');
         var $sub = $('#cg_sub_category_id');

@@ -118,7 +118,12 @@
                     </div>
                 </div>
                 @can('customer.update')
-                    <button type="button" class="tw-dw-btn tw-dw-btn-primary tw-text-white" id="cg_save_prices">@lang('lang_v1.save_group_prices')</button>
+                    <div class="cg-list-actions">
+                        <button type="button" class="tw-dw-btn tw-dw-btn-outline tw-dw-btn-error" id="cg_bulk_untag">
+                            <i class="fa fa-times"></i> @lang('lang_v1.untag_products')
+                        </button>
+                        <button type="button" class="tw-dw-btn tw-dw-btn-primary tw-text-white" id="cg_save_prices">@lang('lang_v1.save_group_prices')</button>
+                    </div>
                 @endcan
             </div>
 
@@ -179,6 +184,7 @@ window.cgGroup = {
     applyAllUrl: @json(url('customer-group/'.$customer_group->id.'/products/apply-all')),
     applyScopeUrl: @json(url('customer-group/'.$customer_group->id.'/products/apply-scope')),
     bulkUpdateUrl: @json(url('customer-group/'.$customer_group->id.'/products/bulk-update')),
+    untagProductsUrl: @json(url('customer-group/'.$customer_group->id.'/products/untag')),
     discountUrl: @json(url('customer-group/'.$customer_group->id.'/discount')),
     productSearchUrl: @json(url('customer-group/'.$customer_group->id.'/products/search')),
     productOverrideUrl: @json(url('customer-group/'.$customer_group->id.'/products/override')),
@@ -194,6 +200,7 @@ window.cgGroup = {
     setPriceHelp: @json(__('lang_v1.set_price_help_text')),
     percentHelp: @json(__('lang_v1.percentage_help_text')),
     flatHelp: @json(__('lang_v1.flat_amount_help_text')),
+    untagConfirm: @json(__('lang_v1.untag_products_confirm')),
     initialScope: @json('all_inventory'),
     scopeAll: @json(__('lang_v1.scope_all_inventory')),
     scopeCategory: @json(__('lang_v1.scope_category')),
@@ -203,5 +210,5 @@ window.cgGroup = {
     btnProducts: @json(__('lang_v1.apply_to_products'))
 };
 </script>
-<script src="{{ asset('js/japs-customer-group.js?v=' . ($asset_v ?? '') . '&cg=18') }}"></script>
+<script src="{{ asset('js/japs-customer-group.js?v=' . ($asset_v ?? '') . '&cg=20') }}"></script>
 @endsection

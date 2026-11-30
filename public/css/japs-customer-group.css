@@ -137,6 +137,13 @@ body.zoho-theme .cg-page {
     margin-bottom: 10px;
 }
 
+.cg-list-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
 .cg-bulk-bar {
     margin: 0 0 14px;
     padding: 12px 14px;
