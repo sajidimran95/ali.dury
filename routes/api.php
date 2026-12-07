@@ -34,6 +34,8 @@ Route::prefix('cross-store')->middleware('cross.store')->group(function () {
     Route::get('/stock-map', [CrossStoreSyncController::class, 'stockMap']);
     Route::post('/stock-absolute', [CrossStoreSyncController::class, 'stockAbsolute']);
     Route::post('/stock-absolute-batch', [CrossStoreSyncController::class, 'stockAbsoluteBatch']);
+    Route::post('/customer', [CrossStoreSyncController::class, 'customer']);
+    Route::get('/customer-map', [CrossStoreSyncController::class, 'customerMap']);
 });
 
 /*

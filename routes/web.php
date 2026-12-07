@@ -434,6 +434,8 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
     Route::get('/products/download-excel', [ProductController::class, 'downloadExcel']);
     Route::post('/products/cross-store-reconcile-stock', [ProductController::class, 'crossStoreReconcileStock']);
     Route::get('/products/cross-store-stock-status', [ProductController::class, 'crossStoreStockStatus']);
+    Route::get('/contacts/cross-store-customer-status', [ContactController::class, 'crossStoreCustomerStatus']);
+    Route::post('/contacts/cross-store-reconcile-customers', [ContactController::class, 'crossStoreReconcileCustomers']);
 
     Route::get('/products/stock-history/{id}', [ProductController::class, 'productStockHistory']);
     Route::get('/products/inventory-timeline/{id}', [ProductController::class, 'inventoryTimeline']);

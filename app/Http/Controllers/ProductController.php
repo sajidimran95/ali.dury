@@ -3228,11 +3228,21 @@ class ProductController extends Controller
         }
 
         try {
-            $result = app(\App\Services\CrossStoreSyncService::class)->reconcileStock();
+            $sync = app(\App\Services\CrossStoreSyncService::class);
+            $stock = $sync->reconcileStock();
+            $customers = $sync->reconcileCustomers();
+
+            $ok = (bool) ($stock['success'] ?? false) && (bool) ($customers['success'] ?? false);
+            $stockFixed = (int) ($stock['fixed'] ?? 0);
+            $custFixed = (int) ($customers['fixed'] ?? 0);
 
             return [
-                'success' => (bool) ($result['success'] ?? false),
-                'msg' => ($result['message'] ?? 'Done').' (fixed: '.((int) ($result['fixed'] ?? 0)).')',
+                'success' => $ok,
+                'msg' => trim(
+                    ($stock['message'] ?? 'Stock done').' (stock fixed: '.$stockFixed.')'
+                    .' · '
+                    .($customers['message'] ?? 'Customers done').' (cust fixed: '.$custFixed.')'
+                ),
             ];
         } catch (\Throwable $e) {
             \Log::warning('Manual cross-store reconcile failed: '.$e->getMessage());
@@ -3245,7 +3255,7 @@ class ProductController extends Controller
     }
 
     /**
-     * Navbar stock match status vs peer store.
+     * Navbar combined stock + customer sync status vs peer store.
      */
     public function crossStoreStockStatus()
     {
@@ -3254,9 +3264,60 @@ class ProductController extends Controller
         }
 
         $fresh = request()->boolean('fresh');
-        $status = app(\App\Services\CrossStoreSyncService::class)->stockMatchStatus($fresh);
+        $sync = app(\App\Services\CrossStoreSyncService::class);
+        $stock = $sync->stockMatchStatus($fresh);
+        $customers = $sync->customerMatchStatus($fresh);
 
-        return response()->json($status);
+        if (! ($stock['enabled'] ?? false)) {
+            return response()->json([
+                'success' => false,
+                'enabled' => false,
+                'matched' => false,
+                'mismatches' => 0,
+                'customer_missing' => 0,
+                'common' => 0,
+                'message' => 'Sync disabled',
+            ]);
+        }
+
+        if (! ($stock['success'] ?? false) || ! ($customers['success'] ?? false)) {
+            return response()->json([
+                'success' => false,
+                'enabled' => true,
+                'matched' => false,
+                'mismatches' => (int) ($stock['mismatches'] ?? 0),
+                'customer_missing' => (int) ($customers['missing'] ?? 0),
+                'common' => (int) ($stock['common'] ?? 0),
+                'message' => ($stock['success'] ?? false)
+                    ? ($customers['message'] ?? 'Peer unreachable')
+                    : ($stock['message'] ?? 'Peer unreachable'),
+            ]);
+        }
+
+        $stockMismatches = (int) ($stock['mismatches'] ?? 0);
+        $customerMissing = (int) ($customers['missing'] ?? 0);
+        $matched = $stockMismatches === 0 && $customerMissing === 0;
+
+        $parts = [];
+        if ($stockMismatches > 0) {
+            $parts[] = $stockMismatches.' stock';
+        }
+        if ($customerMissing > 0) {
+            $parts[] = $customerMissing.' cust';
+        }
+
+        return response()->json([
+            'success' => true,
+            'enabled' => true,
+            'matched' => $matched,
+            'mismatches' => $stockMismatches,
+            'customer_missing' => $customerMissing,
+            'common' => (int) ($stock['common'] ?? 0),
+            'customer_common' => (int) ($customers['common'] ?? 0),
+            'message' => $matched
+                ? 'Stock + customers synced'
+                : implode(', ', $parts).' mismatch',
+        ]);
     }
 
     /**

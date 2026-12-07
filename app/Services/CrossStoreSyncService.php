@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Brands;
 use App\Category;
+use App\Contact;
 use App\CrossStoreStockLog;
+use App\CustomerGroup;
 use App\Product;
 use App\ProductVariation;
 use App\SellingPriceGroup;
@@ -105,6 +107,246 @@ class CrossStoreSyncService
             'qty_delta' => $qtyDelta,
             'source_site' => (string) config('cross_store_sync.site_name', config('app.name')),
         ]);
+    }
+
+    /**
+     * Push customer/both contact create+update to peer (matched by contact_id / mobile / email).
+     */
+    public function pushCustomer(int $contactId): void
+    {
+        if (! $this->enabled() || self::$receiving) {
+            return;
+        }
+
+        $contact = Contact::find($contactId);
+        if (! $contact || ! in_array($contact->type, ['customer', 'both'], true)) {
+            return;
+        }
+
+        $mobile = $this->normalizeCustomerMobile($contact->mobile ?? '');
+        $email = trim((string) ($contact->email ?? ''));
+        $contactCode = trim((string) ($contact->contact_id ?? ''));
+
+        // Need at least one stable match key
+        if ($contactCode === '' && $mobile === '' && $email === '') {
+            return;
+        }
+
+        $groupName = null;
+        if (! empty($contact->customer_group_id)) {
+            $groupName = CustomerGroup::where('id', $contact->customer_group_id)->value('name');
+        }
+
+        $this->postToPeer('/api/cross-store/customer', [
+            'contact_id' => $contactCode,
+            'type' => $contact->type,
+            'supplier_business_name' => $contact->supplier_business_name,
+            'prefix' => $contact->prefix,
+            'first_name' => $contact->first_name,
+            'middle_name' => $contact->middle_name,
+            'last_name' => $contact->last_name,
+            'name' => $contact->name,
+            'email' => $email !== '' ? $email : null,
+            'mobile' => $mobile,
+            'landline' => $contact->landline,
+            'alternate_number' => $contact->alternate_number,
+            'tax_number' => $contact->tax_number,
+            'city' => $contact->city,
+            'state' => $contact->state,
+            'country' => $contact->country,
+            'address_line_1' => $contact->address_line_1,
+            'address_line_2' => $contact->address_line_2,
+            'zip_code' => $contact->zip_code,
+            'shipping_address' => $contact->shipping_address,
+            'position' => $contact->position,
+            'dob' => $contact->dob,
+            'land_mark' => $contact->land_mark,
+            'street_name' => $contact->street_name,
+            'building_number' => $contact->building_number,
+            'additional_number' => $contact->additional_number,
+            'pay_term_number' => $contact->pay_term_number,
+            'pay_term_type' => $contact->pay_term_type,
+            'credit_limit' => $contact->credit_limit,
+            'contact_status' => $contact->contact_status ?: 'active',
+            'customer_group_name' => $groupName,
+            'custom_field1' => $contact->custom_field1,
+            'custom_field2' => $contact->custom_field2,
+            'custom_field3' => $contact->custom_field3,
+            'custom_field4' => $contact->custom_field4,
+            'source_site' => (string) config('cross_store_sync.site_name', config('app.name')),
+        ]);
+
+        cache()->forget('cross_store_customer_match_status');
+    }
+
+    public function receiveCustomer(array $payload): array
+    {
+        self::$receiving = true;
+
+        try {
+            $businessId = (int) config('cross_store_sync.business_id');
+            $contactCode = trim((string) ($payload['contact_id'] ?? ''));
+            $mobile = $this->normalizeCustomerMobile($payload['mobile'] ?? '');
+            $email = trim((string) ($payload['email'] ?? ''));
+            $type = in_array(($payload['type'] ?? 'customer'), ['customer', 'both', 'supplier'], true)
+                ? $payload['type']
+                : 'customer';
+
+            if (! in_array($type, ['customer', 'both'], true)) {
+                return ['success' => false, 'message' => 'Only customer/both contacts are synced.'];
+            }
+
+            if ($contactCode === '' && $mobile === '' && $email === '') {
+                return ['success' => false, 'message' => 'contact_id, mobile or email required.'];
+            }
+
+            $contact = $this->findSyncedContact($businessId, $contactCode, $mobile, $email);
+
+            $data = [
+                'type' => $type,
+                'supplier_business_name' => $payload['supplier_business_name'] ?? null,
+                'prefix' => $payload['prefix'] ?? null,
+                'first_name' => $payload['first_name'] ?? null,
+                'middle_name' => $payload['middle_name'] ?? null,
+                'last_name' => $payload['last_name'] ?? null,
+                'name' => $payload['name'] ?? null,
+                'email' => $email !== '' ? $email : null,
+                'mobile' => $mobile !== '' ? $mobile : '',
+                'landline' => $payload['landline'] ?? null,
+                'alternate_number' => $payload['alternate_number'] ?? null,
+                'tax_number' => $payload['tax_number'] ?? null,
+                'city' => $payload['city'] ?? null,
+                'state' => $payload['state'] ?? null,
+                'country' => $payload['country'] ?? null,
+                'address_line_1' => $payload['address_line_1'] ?? null,
+                'address_line_2' => $payload['address_line_2'] ?? null,
+                'zip_code' => $payload['zip_code'] ?? null,
+                'shipping_address' => $payload['shipping_address'] ?? null,
+                'position' => $payload['position'] ?? null,
+                'dob' => $payload['dob'] ?? null,
+                'land_mark' => $payload['land_mark'] ?? null,
+                'street_name' => $payload['street_name'] ?? null,
+                'building_number' => $payload['building_number'] ?? null,
+                'additional_number' => $payload['additional_number'] ?? null,
+                'pay_term_number' => $payload['pay_term_number'] ?? null,
+                'pay_term_type' => $payload['pay_term_type'] ?? null,
+                'credit_limit' => $payload['credit_limit'] ?? null,
+                'contact_status' => $payload['contact_status'] ?? 'active',
+                'custom_field1' => $payload['custom_field1'] ?? null,
+                'custom_field2' => $payload['custom_field2'] ?? null,
+                'custom_field3' => $payload['custom_field3'] ?? null,
+                'custom_field4' => $payload['custom_field4'] ?? null,
+                'customer_group_id' => $this->resolveCustomerGroupId($businessId, $payload['customer_group_name'] ?? null),
+            ];
+
+            if ($contactCode !== '') {
+                $data['contact_id'] = $contactCode;
+            }
+
+            if (trim((string) ($data['name'] ?? '')) === '' && trim((string) ($data['supplier_business_name'] ?? '')) === '') {
+                $data['name'] = $contactCode !== '' ? $contactCode : ($mobile !== '' && $mobile !== '0' ? $mobile : $email);
+            }
+
+            DB::beginTransaction();
+
+            if ($contact) {
+                foreach ($data as $key => $value) {
+                    $contact->$key = $value;
+                }
+                $contact->save();
+                $message = 'Customer updated on peer.';
+            } else {
+                if (empty($data['contact_id'])) {
+                    // Keep local contact_id unique if peer sent blank
+                    $data['contact_id'] = 'CS'.time().rand(100, 999);
+                }
+                $data['business_id'] = $businessId;
+                $data['created_by'] = $this->resolveCreatedBy($businessId);
+                $contact = Contact::create($data);
+                $message = 'Customer created on peer.';
+            }
+
+            DB::commit();
+
+            cache()->forget('cross_store_customer_match_status');
+
+            return [
+                'success' => true,
+                'message' => $message,
+                'contact_id' => $contact->id,
+                'contact_code' => $contact->contact_id,
+            ];
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            Log::error('Cross-store receiveCustomer failed: '.$e->getMessage(), [
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
+            return ['success' => false, 'message' => $e->getMessage()];
+        } finally {
+            self::$receiving = false;
+        }
+    }
+
+    protected function findSyncedContact(int $businessId, string $contactCode, string $mobile, string $email): ?Contact
+    {
+        if ($contactCode !== '') {
+            $byCode = Contact::where('business_id', $businessId)
+                ->where('contact_id', $contactCode)
+                ->whereIn('type', ['customer', 'both'])
+                ->first();
+            if ($byCode) {
+                return $byCode;
+            }
+        }
+
+        $mobile = $this->normalizeCustomerMobile($mobile);
+        if ($mobile !== '') {
+            $byMobile = Contact::where('business_id', $businessId)
+                ->where('mobile', $mobile)
+                ->whereIn('type', ['customer', 'both'])
+                ->first();
+            if ($byMobile) {
+                return $byMobile;
+            }
+        }
+
+        if ($email !== '') {
+            return Contact::where('business_id', $businessId)
+                ->where('email', $email)
+                ->whereIn('type', ['customer', 'both'])
+                ->first();
+        }
+
+        return null;
+    }
+
+    protected function resolveCustomerGroupId(int $businessId, ?string $name): ?int
+    {
+        $name = trim((string) $name);
+        if ($name === '') {
+            return null;
+        }
+
+        $existing = CustomerGroup::where('business_id', $businessId)
+            ->whereRaw('LOWER(name) = ?', [strtolower($name)])
+            ->first();
+
+        if ($existing) {
+            return (int) $existing->id;
+        }
+
+        $created = CustomerGroup::create([
+            'business_id' => $businessId,
+            'name' => $name,
+            'amount' => 0,
+            'price_calculation_type' => 'percentage',
+            'selling_price_group_id' => null,
+            'created_by' => $this->resolveCreatedBy($businessId),
+        ]);
+
+        return (int) $created->id;
     }
 
     public function receiveProduct(array $payload): array
@@ -472,6 +714,233 @@ class CrossStoreSyncService
             'message' => "Absolute batch done. fixed={$fixed}, failed={$failed}",
             'fixed' => $fixed,
             'failed' => $failed,
+        ];
+    }
+
+    /**
+     * Local customer identity map for peer comparison.
+     * Keys: c:{contact_id}, m:{mobile}, e:{email}
+     */
+    public function localCustomerMap(): array
+    {
+        $map = [];
+        foreach ($this->localCustomerRecords() as $row) {
+            foreach ($row['keys'] as $key) {
+                // Prefer contact_id keys; do not let placeholder mobiles overwrite identities.
+                if (isset($map[$key]) && str_starts_with($key, 'm:')) {
+                    continue;
+                }
+                $map[$key] = [
+                    'id' => $row['id'],
+                    'contact_id' => $row['contact_id'],
+                    'name' => $row['name'],
+                    'mobile' => $row['mobile'],
+                    'email' => $row['email'],
+                ];
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    protected function customerIdentityKeys(?string $contactCode, ?string $mobile, ?string $email): array
+    {
+        $keys = [];
+        $contactCode = trim((string) $contactCode);
+        $mobile = $this->normalizeCustomerMobile($mobile);
+        $email = strtolower(trim((string) $email));
+
+        if ($contactCode !== '') {
+            $keys[] = 'c:'.strtolower($contactCode);
+        }
+        if ($mobile !== '') {
+            $keys[] = 'm:'.$mobile;
+        }
+        if ($email !== '' && ! in_array($email, ['n/a', 'na', 'none', 'null', '-'], true)) {
+            $keys[] = 'e:'.$email;
+        }
+
+        return array_values(array_unique($keys));
+    }
+
+    /**
+     * Treat placeholder mobiles (N/A, 0, none) as empty so they do not collide in sync maps.
+     */
+    protected function normalizeCustomerMobile(?string $mobile): string
+    {
+        $mobile = trim((string) $mobile);
+        if ($mobile === '') {
+            return '';
+        }
+
+        $lower = strtolower($mobile);
+        if (in_array($lower, ['0', 'n/a', 'na', 'none', 'null', '-', 'nil'], true)) {
+            return '';
+        }
+
+        return $mobile;
+    }
+
+    /**
+     * Unique local customers with identity keys (avoids mobile placeholder collisions).
+     *
+     * @return array<int, array{id:int,contact_id:string,name:string,mobile:string,email:string,keys:array<int,string>}>
+     */
+    protected function localCustomerRecords(): array
+    {
+        $businessId = (int) config('cross_store_sync.business_id');
+
+        $rows = Contact::where('business_id', $businessId)
+            ->whereIn('type', ['customer', 'both'])
+            ->where(function ($q) {
+                $q->whereNull('contact_status')->orWhere('contact_status', 'active');
+            })
+            ->get([
+                'id',
+                'contact_id',
+                'name',
+                'mobile',
+                'email',
+            ]);
+
+        $records = [];
+        foreach ($rows as $row) {
+            $keys = $this->customerIdentityKeys($row->contact_id, $row->mobile, $row->email);
+            if (empty($keys)) {
+                continue;
+            }
+            $records[(int) $row->id] = [
+                'id' => (int) $row->id,
+                'contact_id' => trim((string) $row->contact_id),
+                'name' => (string) $row->name,
+                'mobile' => $this->normalizeCustomerMobile($row->mobile),
+                'email' => trim((string) ($row->email ?? '')),
+                'keys' => $keys,
+            ];
+        }
+
+        return $records;
+    }
+
+    /**
+     * Navbar customer sync status vs peer.
+     */
+    public function customerMatchStatus(bool $fresh = false): array
+    {
+        if (! $this->enabled()) {
+            return [
+                'success' => false,
+                'enabled' => false,
+                'matched' => false,
+                'missing' => 0,
+                'common' => 0,
+                'local' => 0,
+                'message' => 'Sync disabled',
+            ];
+        }
+
+        $cacheKey = 'cross_store_customer_match_status';
+        if (! $fresh && cache()->has($cacheKey)) {
+            return cache()->get($cacheKey);
+        }
+
+        $localRecords = $this->localCustomerRecords();
+        $peerResponse = $this->requestPeer('GET', '/api/cross-store/customer-map');
+        if (! $peerResponse || ! ($peerResponse['success'] ?? false)) {
+            $status = [
+                'success' => false,
+                'enabled' => true,
+                'matched' => false,
+                'missing' => 0,
+                'common' => 0,
+                'local' => count($localRecords),
+                'message' => 'Peer unreachable',
+            ];
+            cache()->put($cacheKey, $status, now()->addSeconds(30));
+
+            return $status;
+        }
+
+        $peer = $peerResponse['customers'] ?? [];
+        $common = 0;
+        $missing = 0;
+        foreach ($localRecords as $row) {
+            $found = false;
+            foreach ($row['keys'] as $key) {
+                if (isset($peer[$key])) {
+                    $found = true;
+                    break;
+                }
+            }
+            if ($found) {
+                $common++;
+            } else {
+                $missing++;
+            }
+        }
+
+        $localCount = count($localRecords);
+        $status = [
+            'success' => true,
+            'enabled' => true,
+            'matched' => $missing === 0,
+            'missing' => $missing,
+            'common' => $common,
+            'local' => $localCount,
+            'message' => $missing === 0
+                ? 'All customers synced'
+                : $missing.' customer missing on peer',
+        ];
+        cache()->put($cacheKey, $status, now()->addSeconds(45));
+
+        return $status;
+    }
+
+    /**
+     * Push local customers that are missing on peer.
+     */
+    public function reconcileCustomers(): array
+    {
+        if (! $this->enabled()) {
+            return ['success' => false, 'message' => 'Cross-store sync is disabled.', 'fixed' => 0];
+        }
+
+        $localRecords = $this->localCustomerRecords();
+        $peerResponse = $this->requestPeer('GET', '/api/cross-store/customer-map');
+        if (! $peerResponse || ! ($peerResponse['success'] ?? false)) {
+            return ['success' => false, 'message' => 'Peer unreachable.', 'fixed' => 0];
+        }
+
+        $peer = $peerResponse['customers'] ?? [];
+        $missingIds = [];
+        foreach ($localRecords as $row) {
+            $found = false;
+            foreach ($row['keys'] as $key) {
+                if (isset($peer[$key])) {
+                    $found = true;
+                    break;
+                }
+            }
+            if (! $found) {
+                $missingIds[] = (int) $row['id'];
+            }
+        }
+
+        $fixed = 0;
+        foreach ($missingIds as $contactId) {
+            $this->pushCustomer((int) $contactId);
+            $fixed++;
+        }
+
+        cache()->forget('cross_store_customer_match_status');
+
+        return [
+            'success' => true,
+            'message' => $fixed === 0 ? 'Already synced.' : "Pushed {$fixed} customer(s) to peer.",
+            'fixed' => $fixed,
         ];
     }
 

@@ -60,4 +60,29 @@ class CrossStoreSyncController extends Controller
 
         return response()->json($result, ($result['success'] ?? false) ? 200 : 422);
     }
+
+    public function customer(Request $request, CrossStoreSyncService $sync)
+    {
+        $result = $sync->receiveCustomer($request->all());
+
+        return response()->json($result, ($result['success'] ?? false) ? 200 : 422);
+    }
+
+    public function customerMap(CrossStoreSyncService $sync)
+    {
+        $map = [];
+        foreach ($sync->localCustomerMap() as $key => $row) {
+            $map[$key] = [
+                'contact_id' => $row['contact_id'] ?? '',
+                'name' => $row['name'] ?? '',
+                'mobile' => $row['mobile'] ?? '',
+                'email' => $row['email'] ?? '',
+            ];
+        }
+
+        return response()->json([
+            'success' => true,
+            'customers' => $map,
+        ]);
+    }
 }

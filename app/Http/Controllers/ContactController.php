@@ -906,6 +906,14 @@ class ContactController extends Controller
             $this->contactUtil->activityLog($output['data'], 'added');
 
             DB::commit();
+
+            if (! empty($output['success']) && ! empty($output['data']->id)) {
+                try {
+                    app(\App\Services\CrossStoreSyncService::class)->pushCustomer((int) $output['data']->id);
+                } catch (\Throwable $e) {
+                    \Log::warning('Cross-store customer push failed: '.$e->getMessage());
+                }
+            }
         } catch (\Exception $e) {
             DB::rollBack();
             \Log::emergency('File:'.$e->getFile().'Line:'.$e->getLine().'Message:'.$e->getMessage());
@@ -1129,6 +1137,14 @@ class ContactController extends Controller
                 $this->contactUtil->activityLog($output['data'], 'edited');
 
                 $this->moduleUtil->getModuleData('after_contact_saved', ['contact' => $output['data'], 'input' => $request->input()]);
+
+                if (! empty($output['success']) && ! empty($output['data']->id)) {
+                    try {
+                        app(\App\Services\CrossStoreSyncService::class)->pushCustomer((int) $output['data']->id);
+                    } catch (\Throwable $e) {
+                        \Log::warning('Cross-store customer push failed: '.$e->getMessage());
+                    }
+                }
             } catch (\Exception $e) {
                 \Log::emergency('File:'.$e->getFile().'Line:'.$e->getLine().'Message:'.$e->getMessage());
 
@@ -2201,5 +2217,46 @@ class ContactController extends Controller
             'is_tax_number_exists' => ! empty($contacts),
             'msg' => ! empty($contacts) ? __('lang_v1.tax_number_already_registered', ['contacts' => implode(', ', $contacts), 'tax_number' => $tax_number]) : '',
         ];
+    }
+
+    /**
+     * Navbar customer sync status vs peer store.
+     */
+    public function crossStoreCustomerStatus()
+    {
+        if (! auth()->check()) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $fresh = request()->boolean('fresh');
+        $status = app(\App\Services\CrossStoreSyncService::class)->customerMatchStatus($fresh);
+
+        return response()->json($status);
+    }
+
+    /**
+     * Push missing local customers to peer.
+     */
+    public function crossStoreReconcileCustomers()
+    {
+        if (! auth()->check()) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        try {
+            $result = app(\App\Services\CrossStoreSyncService::class)->reconcileCustomers();
+
+            return [
+                'success' => (bool) ($result['success'] ?? false),
+                'msg' => ($result['message'] ?? 'Done').' (fixed: '.((int) ($result['fixed'] ?? 0)).')',
+            ];
+        } catch (\Throwable $e) {
+            \Log::warning('Manual cross-store customer reconcile failed: '.$e->getMessage());
+
+            return [
+                'success' => false,
+                'msg' => __('messages.something_went_wrong'),
+            ];
+        }
     }
 }

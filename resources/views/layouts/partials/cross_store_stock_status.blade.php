@@ -2,13 +2,13 @@
 <button type="button"
     id="cross_store_stock_status_btn"
     class="zoho-topbar__btn zoho-topbar__btn--ghost tw-hidden sm:tw-inline-flex"
-    title="Cross-store stock match status"
+    title="Cross-store stock + customer sync"
     data-status-url="{{ action([\App\Http\Controllers\ProductController::class, 'crossStoreStockStatus']) }}"
     data-reconcile-url="{{ action([\App\Http\Controllers\ProductController::class, 'crossStoreReconcileStock']) }}"
     style="gap:6px; min-width:auto;">
     <span id="cross_store_stock_status_dot"
         style="width:8px;height:8px;border-radius:999px;background:#9ca3af;display:inline-block;"></span>
-    <span id="cross_store_stock_status_text" class="tw-text-xs tw-font-semibold">Stock sync…</span>
+    <span id="cross_store_stock_status_text" class="tw-text-xs tw-font-semibold">Sync…</span>
 </button>
 <script>
 (function () {
@@ -30,15 +30,25 @@
             btn.title = status.message || 'Peer unreachable';
             return;
         }
-        if (status.matched) {
+
+        var stockBad = (status.mismatches || 0) > 0;
+        var custBad = (status.customer_missing || 0) > 0;
+
+        if (!stockBad && !custBad) {
             dot.style.background = '#22c55e';
-            text.textContent = 'All matched';
-            btn.title = 'All stock matched with peer (' + (status.common || 0) + ' items)';
-        } else {
-            dot.style.background = '#ef4444';
-            text.textContent = (status.mismatches || 0) + ' mismatch';
-            btn.title = 'Click to match stock now';
+            text.textContent = 'All synced';
+            btn.title = 'Stock + customers matched with peer'
+                + ' (stock: ' + (status.common || 0)
+                + ', customers: ' + (status.customer_common || 0) + ')';
+            return;
         }
+
+        dot.style.background = '#ef4444';
+        var bits = [];
+        if (stockBad) bits.push((status.mismatches || 0) + ' stock');
+        if (custBad) bits.push((status.customer_missing || 0) + ' cust');
+        text.textContent = bits.join(', ');
+        btn.title = 'Click to sync stock + missing customers';
     }
 
     function loadStatus(fresh) {
@@ -63,7 +73,7 @@
             var reconcileUrl = btn.getAttribute('data-reconcile-url');
             btn.disabled = true;
             var text = document.getElementById('cross_store_stock_status_text');
-            if (text) text.textContent = 'Matching…';
+            if (text) text.textContent = 'Syncing…';
             fetch(reconcileUrl, {
                 method: 'POST',
                 credentials: 'same-origin',
@@ -77,13 +87,13 @@
             .then(function (r) { return r.json(); })
             .then(function (result) {
                 if (window.toastr) {
-                    if (result.success) toastr.success(result.msg || 'Matched');
-                    else toastr.error(result.msg || 'Match failed');
+                    if (result.success) toastr.success(result.msg || 'Synced');
+                    else toastr.error(result.msg || 'Sync failed');
                 }
                 loadStatus(true);
             })
             .catch(function () {
-                if (window.toastr) toastr.error('Match failed');
+                if (window.toastr) toastr.error('Sync failed');
                 loadStatus(true);
             })
             .finally(function () { btn.disabled = false; });

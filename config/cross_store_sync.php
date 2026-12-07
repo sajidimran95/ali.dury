@@ -4,10 +4,12 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Cross-store product + stock sync (Dury Wholesale ↔ ali.dury)
+    | Cross-store product + stock + customer sync (Dury Wholesale ↔ ali.dury)
     |--------------------------------------------------------------------------
     | Product create is pushed to the peer. Sale prices are copied only on first
     | create; later edits stay local. Stock deltas sync both ways by SKU.
+    | Customers (type customer/both) sync both ways on create/update by
+    | contact_id, then mobile, then email.
     */
 
     'enabled' => env('CROSS_STORE_SYNC_ENABLED', false),
