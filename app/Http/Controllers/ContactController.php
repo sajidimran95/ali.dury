@@ -1191,6 +1191,15 @@ class ContactController extends Controller
                         User::where('crm_contact_id', $contact->id)
                             ->update(['allow_login' => 0]);
 
+                        // Sync delete to peer before local delete (peer skips if it has sales)
+                        try {
+                            if (in_array($contact->type, ['customer', 'both'], true)) {
+                                app(\App\Services\CrossStoreSyncService::class)->pushCustomerDeleted($contact);
+                            }
+                        } catch (\Throwable $e) {
+                            \Log::warning('Cross-store customer delete push failed: '.$e->getMessage());
+                        }
+
                         $contact->delete();
 
                         event(new ContactCreatedOrModified($contact, 'deleted'));

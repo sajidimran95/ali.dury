@@ -175,6 +175,17 @@ class ContactUtil extends Util
             }
 
             $contact = Contact::where('business_id', $business_id)->findOrFail($id);
+
+            // Never allow clearing contact_id — keep existing or auto-generate.
+            if (array_key_exists('contact_id', $input) && trim((string) $input['contact_id']) === '') {
+                if (! empty($contact->contact_id)) {
+                    unset($input['contact_id']);
+                } else {
+                    $ref_count = $this->setAndGetReferenceCount('contacts', $business_id);
+                    $input['contact_id'] = $this->generateReferenceNumber('contacts', $ref_count, $business_id);
+                }
+            }
+
             foreach ($input as $key => $value) {
                 $contact->$key = $value;
             }

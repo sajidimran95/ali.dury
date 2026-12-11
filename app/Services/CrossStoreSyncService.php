@@ -179,6 +179,93 @@ class CrossStoreSyncService
         cache()->forget('cross_store_customer_match_status');
     }
 
+    /**
+     * Push customer delete to peer (peer skips delete if that contact has sales).
+     */
+    public function pushCustomerDeleted(Contact $contact): void
+    {
+        if (! $this->enabled() || self::$receiving) {
+            return;
+        }
+
+        if (! in_array($contact->type, ['customer', 'both'], true)) {
+            return;
+        }
+
+        $contactCode = trim((string) ($contact->contact_id ?? ''));
+        $mobile = $this->normalizeCustomerMobile($contact->mobile ?? '');
+        $email = trim((string) ($contact->email ?? ''));
+
+        if ($contactCode === '' && $mobile === '' && $email === '') {
+            return;
+        }
+
+        $this->postToPeer('/api/cross-store/customer-delete', [
+            'contact_id' => $contactCode,
+            'mobile' => $mobile,
+            'email' => $email,
+            'name' => $contact->name,
+            'source_site' => (string) config('cross_store_sync.site_name', config('app.name')),
+        ]);
+
+        cache()->forget('cross_store_customer_match_status');
+    }
+
+    /**
+     * Soft-delete matched customer on this store if it has no sales/transactions.
+     */
+    public function receiveCustomerDeleted(array $payload): array
+    {
+        self::$receiving = true;
+
+        try {
+            $businessId = (int) config('cross_store_sync.business_id');
+            $contactCode = trim((string) ($payload['contact_id'] ?? ''));
+            $mobile = $this->normalizeCustomerMobile($payload['mobile'] ?? '');
+            $email = trim((string) ($payload['email'] ?? ''));
+
+            $contact = $this->findSyncedContact($businessId, $contactCode, $mobile, $email);
+            if (! $contact) {
+                return ['success' => true, 'message' => 'Customer not found on peer; nothing to delete.'];
+            }
+
+            if (! empty($contact->is_default)) {
+                return ['success' => false, 'message' => 'Default contact cannot be deleted.'];
+            }
+
+            $txnCount = \App\Transaction::where('business_id', $businessId)
+                ->where('contact_id', $contact->id)
+                ->count();
+
+            if ($txnCount > 0) {
+                return [
+                    'success' => false,
+                    'message' => 'Customer has sales/transactions; not deleted on peer.',
+                    'blocked' => true,
+                    'contact_id' => $contact->id,
+                ];
+            }
+
+            $contact->delete();
+            cache()->forget('cross_store_customer_match_status');
+
+            return [
+                'success' => true,
+                'message' => 'Customer deleted on peer.',
+                'contact_id' => $contact->id,
+            ];
+        } catch (\Throwable $e) {
+            Log::error('Cross-store receiveCustomerDeleted failed: '.$e->getMessage(), [
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
+            return ['success' => false, 'message' => $e->getMessage()];
+        } finally {
+            self::$receiving = false;
+        }
+    }
+
     public function receiveCustomer(array $payload): array
     {
         self::$receiving = true;
@@ -826,7 +913,7 @@ class CrossStoreSyncService
     }
 
     /**
-     * Navbar customer sync status vs peer.
+     * Navbar customer sync status vs peer (both directions).
      */
     public function customerMatchStatus(bool $fresh = false): array
     {
@@ -836,8 +923,11 @@ class CrossStoreSyncService
                 'enabled' => false,
                 'matched' => false,
                 'missing' => 0,
+                'missing_on_peer' => 0,
+                'missing_local' => 0,
                 'common' => 0,
                 'local' => 0,
+                'peer' => 0,
                 'message' => 'Sync disabled',
             ];
         }
@@ -847,7 +937,7 @@ class CrossStoreSyncService
             return cache()->get($cacheKey);
         }
 
-        $localRecords = $this->localCustomerRecords();
+        $localCodes = $this->localContactIdSet();
         $peerResponse = $this->requestPeer('GET', '/api/cross-store/customer-map');
         if (! $peerResponse || ! ($peerResponse['success'] ?? false)) {
             $status = [
@@ -855,8 +945,11 @@ class CrossStoreSyncService
                 'enabled' => true,
                 'matched' => false,
                 'missing' => 0,
+                'missing_on_peer' => 0,
+                'missing_local' => 0,
                 'common' => 0,
-                'local' => count($localRecords),
+                'local' => count($localCodes),
+                'peer' => 0,
                 'message' => 'Peer unreachable',
             ];
             cache()->put($cacheKey, $status, now()->addSeconds(30));
@@ -864,35 +957,29 @@ class CrossStoreSyncService
             return $status;
         }
 
-        $peer = $peerResponse['customers'] ?? [];
-        $common = 0;
-        $missing = 0;
-        foreach ($localRecords as $row) {
-            $found = false;
-            foreach ($row['keys'] as $key) {
-                if (isset($peer[$key])) {
-                    $found = true;
-                    break;
-                }
-            }
-            if ($found) {
-                $common++;
-            } else {
-                $missing++;
-            }
-        }
+        $peerCodes = $this->peerContactIdSet($peerResponse['customers'] ?? []);
+        $missingOnPeer = count(array_diff_key($localCodes, $peerCodes));
+        $missingLocal = count(array_diff_key($peerCodes, $localCodes));
+        $common = count(array_intersect_key($localCodes, $peerCodes));
+        $missing = $missingOnPeer + $missingLocal;
 
-        $localCount = count($localRecords);
         $status = [
             'success' => true,
             'enabled' => true,
             'matched' => $missing === 0,
             'missing' => $missing,
+            'missing_on_peer' => $missingOnPeer,
+            'missing_local' => $missingLocal,
             'common' => $common,
-            'local' => $localCount,
+            'local' => count($localCodes),
+            'peer' => count($peerCodes),
             'message' => $missing === 0
                 ? 'All customers synced'
-                : $missing.' customer missing on peer',
+                : trim(
+                    ($missingOnPeer > 0 ? $missingOnPeer.' missing on peer' : '')
+                    .($missingOnPeer > 0 && $missingLocal > 0 ? ', ' : '')
+                    .($missingLocal > 0 ? $missingLocal.' missing local' : '')
+                ),
         ];
         cache()->put($cacheKey, $status, now()->addSeconds(45));
 
@@ -900,7 +987,7 @@ class CrossStoreSyncService
     }
 
     /**
-     * Push local customers that are missing on peer.
+     * Make both stores equal: assign missing contact_ids, push local gaps, pull peer gaps.
      */
     public function reconcileCustomers(): array
     {
@@ -908,40 +995,289 @@ class CrossStoreSyncService
             return ['success' => false, 'message' => 'Cross-store sync is disabled.', 'fixed' => 0];
         }
 
-        $localRecords = $this->localCustomerRecords();
+        $assigned = $this->ensureAllCustomersHaveContactId();
+
         $peerResponse = $this->requestPeer('GET', '/api/cross-store/customer-map');
         if (! $peerResponse || ! ($peerResponse['success'] ?? false)) {
             return ['success' => false, 'message' => 'Peer unreachable.', 'fixed' => 0];
         }
 
-        $peer = $peerResponse['customers'] ?? [];
-        $missingIds = [];
-        foreach ($localRecords as $row) {
-            $found = false;
-            foreach ($row['keys'] as $key) {
-                if (isset($peer[$key])) {
-                    $found = true;
-                    break;
-                }
-            }
-            if (! $found) {
-                $missingIds[] = (int) $row['id'];
+        $peerCodes = $this->peerContactIdSet($peerResponse['customers'] ?? []);
+        $localByCode = $this->localCustomersByContactId();
+
+        $pushed = 0;
+        foreach ($localByCode as $code => $row) {
+            if (! isset($peerCodes[$code])) {
+                $this->pushCustomer((int) $row['id']);
+                $pushed++;
             }
         }
 
-        $fixed = 0;
-        foreach ($missingIds as $contactId) {
-            $this->pushCustomer((int) $contactId);
-            $fixed++;
+        // Refresh peer map after push, then pull peer-only customers locally.
+        $peerResponse2 = $this->requestPeer('GET', '/api/cross-store/customer-map');
+        $peerRows = $this->uniquePeerCustomers(($peerResponse2['customers'] ?? null) ?: ($peerResponse['customers'] ?? []));
+        $localCodes = $this->localContactIdSet();
+        $pulled = 0;
+
+        foreach ($peerRows as $row) {
+            $code = strtolower(trim((string) ($row['contact_id'] ?? '')));
+            if ($code === '' || isset($localCodes[$code])) {
+                continue;
+            }
+
+            $result = $this->receiveCustomer([
+                'contact_id' => $row['contact_id'] ?? '',
+                'type' => 'customer',
+                'name' => $row['name'] ?? ($row['contact_id'] ?? 'Customer'),
+                'mobile' => $row['mobile'] ?? '',
+                'email' => $row['email'] ?? '',
+            ]);
+
+            if ($result['success'] ?? false) {
+                $pulled++;
+                $localCodes[$code] = true;
+            }
         }
 
         cache()->forget('cross_store_customer_match_status');
 
+        $fixed = $assigned + $pushed + $pulled;
+        $parts = [];
+        if ($assigned > 0) {
+            $parts[] = "fixed {$assigned} contact_id";
+        }
+        if ($pushed > 0) {
+            $parts[] = "pushed {$pushed}";
+        }
+        if ($pulled > 0) {
+            $parts[] = "pulled {$pulled}";
+        }
+
         return [
             'success' => true,
-            'message' => $fixed === 0 ? 'Already synced.' : "Pushed {$fixed} customer(s) to peer.",
+            'message' => $fixed === 0 ? 'Already equal on both stores.' : ('Customers matched: '.implode(', ', $parts)),
             'fixed' => $fixed,
+            'assigned' => $assigned,
+            'pushed' => $pushed,
+            'pulled' => $pulled,
         ];
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    protected function localContactIdSet(): array
+    {
+        $set = [];
+        foreach ($this->localCustomersByContactId() as $code => $row) {
+            $set[$code] = true;
+        }
+
+        return $set;
+    }
+
+    /**
+     * @return array<string, array{id:int,contact_id:string,name:string,mobile:string,email:string}>
+     */
+    protected function localCustomersByContactId(): array
+    {
+        $businessId = (int) config('cross_store_sync.business_id');
+        $rows = Contact::where('business_id', $businessId)
+            ->whereIn('type', ['customer', 'both'])
+            ->where(function ($q) {
+                $q->whereNull('contact_status')->orWhere('contact_status', 'active');
+            })
+            ->whereNotNull('contact_id')
+            ->where('contact_id', '<>', '')
+            ->orderBy('id')
+            ->get(['id', 'contact_id', 'name', 'mobile', 'email']);
+
+        $map = [];
+        foreach ($rows as $row) {
+            $code = strtolower(trim((string) $row->contact_id));
+            if ($code === '' || isset($map[$code])) {
+                continue;
+            }
+            $map[$code] = [
+                'id' => (int) $row->id,
+                'contact_id' => trim((string) $row->contact_id),
+                'name' => (string) $row->name,
+                'mobile' => $this->normalizeCustomerMobile($row->mobile),
+                'email' => trim((string) ($row->email ?? '')),
+            ];
+        }
+
+        return $map;
+    }
+
+    /**
+     * @param  array<string, array<string, mixed>>  $peerMap
+     * @return array<string, true>
+     */
+    protected function peerContactIdSet(array $peerMap): array
+    {
+        $set = [];
+        foreach ($this->uniquePeerCustomers($peerMap) as $row) {
+            $code = strtolower(trim((string) ($row['contact_id'] ?? '')));
+            if ($code !== '') {
+                $set[$code] = true;
+            }
+        }
+
+        return $set;
+    }
+
+    /**
+     * Assign contact_id to blanks + make duplicate contact_ids unique.
+     */
+    protected function ensureAllCustomersHaveContactId(): int
+    {
+        $businessId = (int) config('cross_store_sync.business_id');
+        $fixed = 0;
+
+        $blank = Contact::where('business_id', $businessId)
+            ->whereIn('type', ['customer', 'both'])
+            ->where(function ($q) {
+                $q->whereNull('contact_status')->orWhere('contact_status', 'active');
+            })
+            ->where(function ($q) {
+                $q->whereNull('contact_id')->orWhere('contact_id', '');
+            })
+            ->get();
+
+        foreach ($blank as $row) {
+            $row->contact_id = $this->nextUniqueContactCode($businessId, (int) $row->id);
+            if ($row->mobile === null) {
+                $row->mobile = '';
+            }
+            $row->save();
+            $fixed++;
+        }
+
+        // Keep lowest id for each contact_id; re-code newer duplicates.
+        $dupCodes = Contact::where('business_id', $businessId)
+            ->whereIn('type', ['customer', 'both'])
+            ->where(function ($q) {
+                $q->whereNull('contact_status')->orWhere('contact_status', 'active');
+            })
+            ->whereNotNull('contact_id')
+            ->where('contact_id', '<>', '')
+            ->select('contact_id')
+            ->groupBy('contact_id')
+            ->havingRaw('COUNT(*) > 1')
+            ->pluck('contact_id');
+
+        foreach ($dupCodes as $code) {
+            $rows = Contact::where('business_id', $businessId)
+                ->whereIn('type', ['customer', 'both'])
+                ->where(function ($q) {
+                    $q->whereNull('contact_status')->orWhere('contact_status', 'active');
+                })
+                ->where('contact_id', $code)
+                ->orderBy('id')
+                ->get();
+
+            foreach ($rows as $i => $row) {
+                if ($i === 0) {
+                    continue; // keep original code on oldest
+                }
+                $row->contact_id = $this->nextUniqueContactCode($businessId, (int) $row->id);
+                $row->save();
+                $fixed++;
+            }
+        }
+
+        return $fixed;
+    }
+
+    protected function nextUniqueContactCode(int $businessId, int $fallbackId): string
+    {
+        for ($i = 0; $i < 30; $i++) {
+            $ref = $this->setAndGetContactReferenceCount($businessId);
+            $code = $this->generateContactReference($businessId, $ref, $fallbackId);
+            $exists = Contact::where('business_id', $businessId)
+                ->where('contact_id', $code)
+                ->exists();
+            if (! $exists) {
+                return $code;
+            }
+        }
+
+        return 'CS'.$fallbackId.'_'.time();
+    }
+
+    protected function setAndGetContactReferenceCount(int $businessId): int
+    {
+        // Reuse ProductUtil/Util reference counter via app container when available.
+        try {
+            return (int) app(\App\Utils\Util::class)->setAndGetReferenceCount('contacts', $businessId);
+        } catch (\Throwable $e) {
+            return (int) Contact::where('business_id', $businessId)->count() + 1;
+        }
+    }
+
+    protected function generateContactReference(int $businessId, int $refCount, int $fallbackId): string
+    {
+        try {
+            $code = (string) app(\App\Utils\Util::class)->generateReferenceNumber('contacts', $refCount, $businessId);
+            if ($code !== '') {
+                return $code;
+            }
+        } catch (\Throwable $e) {
+            // fall through
+        }
+
+        return 'CS'.$fallbackId;
+    }
+
+    /**
+     * @param  array<int, string>  $keys
+     * @param  array<string, mixed>  $map
+     */
+    protected function customerKeysExistInMap(array $keys, array $map): bool
+    {
+        foreach ($keys as $key) {
+            if (isset($map[$key])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Dedupe peer customer-map rows into unique customers.
+     *
+     * @param  array<string, array<string, mixed>>  $peerMap
+     * @return array<string, array<string, mixed>>
+     */
+    protected function uniquePeerCustomers(array $peerMap): array
+    {
+        $unique = [];
+        foreach ($peerMap as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $code = trim((string) ($row['contact_id'] ?? ''));
+            $mobile = $this->normalizeCustomerMobile($row['mobile'] ?? '');
+            $email = strtolower(trim((string) ($row['email'] ?? '')));
+
+            if ($code !== '') {
+                $uid = 'c:'.strtolower($code);
+            } elseif ($mobile !== '') {
+                $uid = 'm:'.$mobile;
+            } elseif ($email !== '' && ! in_array($email, ['n/a', 'na', 'none', 'null', '-'], true)) {
+                $uid = 'e:'.$email;
+            } else {
+                continue;
+            }
+
+            if (! isset($unique[$uid])) {
+                $unique[$uid] = $row;
+            }
+        }
+
+        return $unique;
     }
 
     /**

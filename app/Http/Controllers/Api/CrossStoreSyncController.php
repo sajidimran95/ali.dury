@@ -68,6 +68,14 @@ class CrossStoreSyncController extends Controller
         return response()->json($result, ($result['success'] ?? false) ? 200 : 422);
     }
 
+    public function customerDelete(Request $request, CrossStoreSyncService $sync)
+    {
+        $result = $sync->receiveCustomerDeleted($request->all());
+
+        // 200 even when blocked by sales — caller should not fail local delete
+        return response()->json($result, 200);
+    }
+
     public function customerMap(CrossStoreSyncService $sync)
     {
         $map = [];
