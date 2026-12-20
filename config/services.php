@@ -31,4 +31,10 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    // Sales App push notifications (Firebase Cloud Messaging HTTP v1).
+    // FCM_CREDENTIALS = path to the Firebase service-account JSON (absolute or relative to project root).
+    'fcm' => [
+        'credentials' => env('FCM_CREDENTIALS'),
+    ],
+
 ];

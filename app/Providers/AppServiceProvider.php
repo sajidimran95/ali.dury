@@ -56,6 +56,8 @@ class AppServiceProvider extends ServiceProvider
         //In Laravel 5.6, Blade will double encode special characters by default. If you would like to maintain the previous behavior of preventing double encoding, you may add Blade::withoutDoubleEncoding() to your AppServiceProvider boot method.
         Blade::withoutDoubleEncoding();
 
+        $this->registerSaleAppNotifications();
+
         //Laravel 5.6 uses Bootstrap 4 by default. Shift did not update your front-end resources or dependencies as this could impact your UI. If you are using Bootstrap and wish to continue using Bootstrap 3, you should add Paginator::useBootstrapThree() to your AppServiceProvider boot method.
         Paginator::useBootstrapThree();
 
@@ -264,5 +266,67 @@ class AppServiceProvider extends ServiceProvider
             ClientCommand::class,
             KeysCommand::class,
         ]);
+    }
+
+    /**
+     * Sales App push / in-app notifications (sound):
+     *  - sales order converted to an invoice → the rep who created the order
+     *  - sales order shipping status changed by someone else → that rep
+     * Never blocks the original save.
+     */
+    protected function registerSaleAppNotifications(): void
+    {
+        $later = function (callable $fn): void {
+            \Illuminate\Support\Facades\DB::afterCommit(function () use ($fn) {
+                try {
+                    $fn();
+                } catch (\Throwable $e) {
+                    \Log::warning('SaleApp notify: '.$e->getMessage());
+                }
+            });
+        };
+        $push = fn () => app(\App\Services\SaleApp\SaleAppPushService::class);
+
+        \App\Transaction::created(function ($t) use ($later, $push) {
+            if ($t->type !== 'sell' || $t->status !== 'final' || empty($t->sales_order_ids)) {
+                return;
+            }
+            $later(function () use ($t, $push) {
+                $orders = \App\Transaction::whereIn('id', (array) $t->sales_order_ids)
+                    ->where('type', 'sales_order')
+                    ->get(['id', 'business_id', 'invoice_no', 'created_by', 'source']);
+                foreach ($orders as $so) {
+                    if ($so->source !== 'sale_app' || ! $so->created_by || (int) $so->created_by === (int) auth()->id()) {
+                        continue;
+                    }
+                    $push()->notify(
+                        (int) $so->business_id,
+                        (int) $so->created_by,
+                        \App\Services\SaleApp\SaleAppPushService::TYPE_ORDER,
+                        'Order '.$so->invoice_no.' invoiced',
+                        'Invoice '.$t->invoice_no.' was created for your order.',
+                        ['screen' => 'order', 'order_id' => (int) $so->id],
+                        true
+                    );
+                }
+            });
+        });
+
+        \App\Transaction::updated(function ($t) use ($later, $push) {
+            if ($t->type !== 'sales_order' || $t->source !== 'sale_app' || ! $t->wasChanged('shipping_status')
+                || ! $t->created_by || (int) $t->created_by === (int) auth()->id()) {
+                return;
+            }
+            $status = (string) $t->shipping_status;
+            $later(fn () => $push()->notify(
+                (int) $t->business_id,
+                (int) $t->created_by,
+                \App\Services\SaleApp\SaleAppPushService::TYPE_ORDER,
+                'Order '.$t->invoice_no.' '.$status,
+                'Shipping status changed to '.$status.'.',
+                ['screen' => 'order', 'order_id' => (int) $t->id],
+                $status === 'cancelled'
+            ));
+        });
     }
 }

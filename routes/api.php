@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\Mobile\CustomerApiController;
 use App\Http\Controllers\Api\Mobile\DeliveryApiController;
 use App\Http\Controllers\Api\Mobile\MobileAuthController;
 use App\Http\Controllers\Api\Mobile\SaleApiController;
+use App\Http\Controllers\Api\Mobile\SaleAppExtrasController;
 use Illuminate\Http\Request;
 
 /*
@@ -73,6 +74,13 @@ Route::prefix('v1')->middleware(['setData', 'mobile.json'])->group(function () {
             Route::put('/orders/{id}', [SaleApiController::class, 'apiUpdate'])->whereNumber('id');
             Route::delete('/orders/{id}', [SaleApiController::class, 'apiDestroy'])->whereNumber('id');
             Route::get('/orders/{id}/invoice', [SaleApiController::class, 'apiOrderInvoice'])->whereNumber('id');
+            Route::get('/orders/{id}/revisions', [SaleAppExtrasController::class, 'orderRevisions'])->whereNumber('id');
+
+            // Push + in-app notifications (sound). No team chat (chat_enabled = false).
+            Route::post('/device-token', [SaleAppExtrasController::class, 'registerToken']);
+            Route::delete('/device-token', [SaleAppExtrasController::class, 'removeToken']);
+            Route::get('/notifications', [SaleAppExtrasController::class, 'notifications']);
+            Route::post('/notifications/read', [SaleAppExtrasController::class, 'markNotificationsRead']);
 
             // Saved carts (drafts)
             Route::get('/saved-orders', [SaleApiController::class, 'apiSavedOrders']);

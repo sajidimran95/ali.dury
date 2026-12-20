@@ -11,6 +11,7 @@ use App\Transaction;
 use App\Utils\SalesOrderPermission;
 use App\Variation;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -206,20 +207,179 @@ class SaleApiController extends SalePortalController
 
     public function apiStore(Request $request)
     {
-        $response = $this->store($request);
-        $outcome = $this->redirectOutcome($request, $response);
-        if (! $outcome['success']) {
-            return $this->fail($outcome['message'] ?: 'Could not create order.', 422, $outcome['errors']);
+        // Large orders (hundreds of lines) need more than PHP's default limit.
+        @set_time_limit(180);
+
+        // Idempotency: the app sends the same client_ref on every retry of one
+        // submission (slow network / timeout) → a retry returns the existing order.
+        $ref = substr((string) preg_replace('/[^A-Za-z0-9\-_]/', '', (string) $request->input('client_ref', '')), 0, 80);
+        $refKey = $ref !== '' ? 'sale-app-order-ref:'.auth()->id().':'.$ref : null;
+
+        $run = function () use ($request, $refKey) {
+            if ($refKey && ($done = Cache::get($refKey))) {
+                return $this->repeatResponse($request, $done);
+            }
+
+            $result = $this->storeWithReturns($request);
+            if ($refKey && $result['remember'] !== null) {
+                Cache::put($refKey, $result['remember'], now()->addDays(2));
+            }
+
+            return $result['response'];
+        };
+
+        if (! $refKey) {
+            return $run();
         }
 
-        $order = $this->findCreatedOrder($request, (string) $outcome['message']);
+        try {
+            return Cache::lock($refKey.':lock', 240)->block(120, $run);
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
+            return $this->fail('This order is still being saved. Please wait a moment and check your orders.', 409);
+        } catch (\BadMethodCallException $e) {
+            return $run(); // cache store without locks
+        }
+    }
+
+    /**
+     * Positive lines → sales order (web store()). Negative lines → customer return booked
+     * against the customer's invoices (same as web Sell Return, stock added back).
+     * Everything in one DB transaction.
+     *
+     * @return array{response: \Illuminate\Http\JsonResponse, remember: array|null}
+     */
+    protected function storeWithReturns(Request $request): array
+    {
+        [$sale, $returnLines] = $this->splitReturnLines($request);
+
+        DB::beginTransaction();
+        try {
+            $order = null;
+            $message = null;
+            if ($sale !== []) {
+                $request->merge(['products' => $sale]);
+                $response = $this->store($request);
+                $outcome = $this->redirectOutcome($request, $response);
+                if (! $outcome['success']) {
+                    DB::rollBack();
+
+                    return ['response' => $this->fail($outcome['message'] ?: 'Could not create order.', 422, $outcome['errors']), 'remember' => null];
+                }
+                $message = (string) $outcome['message'];
+                $order = $this->findCreatedOrder($request, $message);
+            }
+
+            $returns = $this->bookReturnLines($request, $returnLines);
+            DB::commit();
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            DB::rollBack();
+
+            return ['response' => $this->fail(collect($e->errors())->flatten()->first() ?: 'Invalid return.', 422, $e->errors()), 'remember' => null];
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            \Log::error('Sale app order/return failed: '.$e->getMessage());
+
+            return ['response' => $this->fail('Could not save. '.$e->getMessage(), 422), 'remember' => null];
+        }
+
+        $returnMsg = $returns !== []
+            ? 'Return '.collect($returns)->pluck('invoice_no')->implode(', ').' saved — stock added back.'
+            : null;
+        $message = trim(implode(' ', array_filter([$message, $returnMsg])));
+
         if (! $order) {
-            return $this->ok(null, $outcome['message'], 201);
+            // Return only (no sale lines).
+            return [
+                'response' => $this->ok($this->returnOnlyPayload($returns), $message, 201),
+                'remember' => ['returns' => $returns],
+            ];
         }
 
         $d = $this->viewData($this->show($request, $order->id));
 
-        return $this->ok($this->orderDetail($d['order'], $d['amounts']), $outcome['message'], 201);
+        return [
+            'response' => $this->ok(array_merge($this->orderDetail($d['order'], $d['amounts']), ['returns' => $returns]), $message, 201),
+            'remember' => ['order_id' => (int) $order->id, 'returns' => $returns],
+        ];
+    }
+
+    protected function repeatResponse(Request $request, array $done)
+    {
+        if (! empty($done['order_id'])) {
+            $d = $this->viewData($this->show($request, (int) $done['order_id']));
+
+            return $this->ok(array_merge($this->orderDetail($d['order'], $d['amounts']), ['returns' => $done['returns'] ?? []]), 'Order already saved.');
+        }
+
+        return $this->ok($this->returnOnlyPayload($done['returns'] ?? []), 'Return already saved.');
+    }
+
+    /** Order-shaped payload for a return-only submission (id 0 = nothing to open). */
+    protected function returnOnlyPayload(array $returns): array
+    {
+        return [
+            'id' => 0,
+            'invoice_no' => collect($returns)->pluck('invoice_no')->implode(', '),
+            'doc_type' => 'sell_return',
+            'return_only' => true,
+            'returns' => $returns,
+            'lines' => [],
+            'items' => [],
+        ];
+    }
+
+    /** @return array{0: array, 1: array} [sale lines, return lines] */
+    protected function splitReturnLines(Request $request): array
+    {
+        $sale = [];
+        $returns = [];
+        foreach ((array) $request->input('products', []) as $line) {
+            if (! is_array($line)) {
+                continue;
+            }
+            $qty = (float) ($line['quantity'] ?? 0);
+            if ($qty < 0) {
+                $line['quantity'] = abs($qty);
+                $returns[] = $line;
+            } elseif ($qty > 0) {
+                $sale[] = $line;
+            }
+        }
+
+        return [$sale, $returns];
+    }
+
+    /** @return list<array{id:int, invoice_no:string, parent_invoice_no:string}> */
+    protected function bookReturnLines(Request $request, array $lines): array
+    {
+        if ($lines === []) {
+            return [];
+        }
+        $user = auth()->user();
+        if (! $user->can('access_own_sell_return') && ! $user->can('access_sell_return')) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['products' => ['You do not have permission to enter returns.']]);
+        }
+
+        $businessId = (int) $request->session()->get('user.business_id');
+        $contactId = (int) $request->input('contact_id');
+        \App\Contact::where('business_id', $businessId)->onlyCustomers()->findOrFail($contactId);
+
+        $base = [];
+        foreach ($lines as $line) {
+            $product = \App\Product::where('business_id', $businessId)->findOrFail((int) $line['product_id']);
+            $units = $this->saleAppUnits($businessId, $product->id, (int) $product->unit_id);
+            $subId = isset($line['sub_unit_id']) ? (int) $line['sub_unit_id'] : (int) $product->unit_id;
+            $mult = $this->saleAppUnitMultiplier($units, $subId, (int) $product->unit_id);
+            $base[] = [
+                'product_id' => (int) $product->id,
+                'variation_id' => (int) $line['variation_id'],
+                'base_qty' => (float) $line['quantity'] * $mult,
+                'name' => $product->name,
+            ];
+        }
+
+        return app(\App\Services\SaleApp\SaleAppReturnService::class)
+            ->bookReturns($businessId, (int) $user->id, $contactId, $base);
     }
 
     public function apiEditData(Request $request, $id)
@@ -250,26 +410,125 @@ class SaleApiController extends SalePortalController
 
     public function apiUpdate(Request $request, $id)
     {
+        @set_time_limit(180);
         $order = $this->findOwnOrder($id);
         if (! $this->saleAppCanEdit($order)) {
             return $this->fail($this->cannotEditMessage($order), 403);
         }
 
-        $response = $this->update($request, $id);
-        $outcome = $this->redirectOutcome($request, $response);
-        if (! $outcome['success']) {
-            return $this->fail($outcome['message'] ?: 'Could not update order.', 422, $outcome['errors']);
+        [$sale, $returnLines] = $this->splitReturnLines($request);
+        if ($sale === []) {
+            return $this->fail('An order needs at least one item. Delete the order instead, or enter returns as a new order.', 422);
+        }
+        $request->merge(['products' => $sale]);
+
+        $oldTotal = (float) $order->final_total;
+        $oldLines = $this->revisionSnapshot($order->id);
+
+        DB::beginTransaction();
+        try {
+            $response = $this->update($request, $id);
+            $outcome = $this->redirectOutcome($request, $response);
+            if (! $outcome['success']) {
+                DB::rollBack();
+
+                return $this->fail($outcome['message'] ?: 'Could not update order.', 422, $outcome['errors']);
+            }
+
+            // updateSellTransaction() does not carry shipping_method — keep the fulfillment the app sent.
+            $request->validate(['shipping_method' => 'nullable|string|max:100']);
+            if ($request->filled('shipping_method')) {
+                Transaction::where('id', $order->id)->update(['shipping_method' => $request->input('shipping_method')]);
+            }
+
+            $returns = $this->bookReturnLines($request, $returnLines);
+            $this->recordRevision($order->id, $oldTotal, $oldLines);
+            DB::commit();
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            DB::rollBack();
+
+            return $this->fail(collect($e->errors())->flatten()->first() ?: 'Invalid data.', 422, $e->errors());
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            \Log::error('Sale app order update failed: '.$e->getMessage());
+
+            return $this->fail('Could not update order. '.$e->getMessage(), 422);
         }
 
-        // updateSellTransaction() does not carry shipping_method — keep the fulfillment the app sent.
-        $request->validate(['shipping_method' => 'nullable|string|max:100']);
-        if ($request->filled('shipping_method')) {
-            Transaction::where('id', $order->id)->update(['shipping_method' => $request->input('shipping_method')]);
-        }
-
+        $message = trim(($outcome['message'] ?? '').($returns !== [] ? ' Return '.collect($returns)->pluck('invoice_no')->implode(', ').' saved — stock added back.' : ''));
         $d = $this->viewData($this->show($request, $id));
 
-        return $this->ok($this->orderDetail($d['order'], $d['amounts']), $outcome['message']);
+        return $this->ok(array_merge($this->orderDetail($d['order'], $d['amounts']), ['returns' => $returns]), $message);
+    }
+
+    /** @return list<array<string, mixed>> */
+    protected function revisionSnapshot(int $orderId): array
+    {
+        return \App\TransactionSellLine::where('transaction_id', $orderId)
+            ->whereNull('parent_sell_line_id')
+            ->with(['product:id,name,sku', 'sub_unit'])
+            ->get()
+            ->map(function ($l) {
+                $mult = ! empty($l->sub_unit) ? max(0.0001, (float) $l->sub_unit->base_unit_multiplier) : 1.0;
+
+                return [
+                    'variation_id' => (int) $l->variation_id,
+                    'item' => (string) (optional($l->product)->name ?? ('#'.$l->product_id)),
+                    'qty' => round((float) $l->quantity / $mult, 4),
+                    'qty_base' => (float) $l->quantity,
+                    'price' => (float) $l->unit_price_inc_tax,
+                    'note' => $l->sell_line_note,
+                ];
+            })->values()->all();
+    }
+
+    /** Edit history row: old vs new lines + per-item qty changes. */
+    protected function recordRevision(int $orderId, float $oldTotal, array $oldLines): void
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('sale_order_revisions')) {
+            return;
+        }
+        $newLines = $this->revisionSnapshot($orderId);
+        $sum = function (array $rows): array {
+            $out = [];
+            foreach ($rows as $r) {
+                $k = $r['variation_id'];
+                $out[$k] = ['item' => $r['item'], 'qty' => ($out[$k]['qty'] ?? 0) + (float) $r['qty_base']];
+            }
+
+            return $out;
+        };
+        $old = $sum($oldLines);
+        $new = $sum($newLines);
+        $changes = [];
+        foreach (array_unique(array_merge(array_keys($old), array_keys($new))) as $k) {
+            $from = round((float) ($old[$k]['qty'] ?? 0), 4);
+            $to = round((float) ($new[$k]['qty'] ?? 0), 4);
+            if (abs($from - $to) < 0.0001) {
+                continue;
+            }
+            $changes[] = [
+                'item_code' => $new[$k]['item'] ?? $old[$k]['item'],
+                'from' => $from,
+                'to' => $to,
+                'action' => $from == 0.0 ? 'added' : ($to == 0.0 ? 'removed' : 'qty_changed'),
+            ];
+        }
+
+        $order = Transaction::find($orderId);
+        DB::table('sale_order_revisions')->insert([
+            'business_id' => (int) $order->business_id,
+            'transaction_id' => $orderId,
+            'user_id' => auth()->id(),
+            'source' => 'sales_app',
+            'old_total' => $oldTotal,
+            'new_total' => (float) $order->final_total,
+            'old_lines' => json_encode($oldLines),
+            'new_lines' => json_encode($newLines),
+            'changes' => json_encode($changes),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
     }
 
     public function apiDestroy(Request $request, $id)

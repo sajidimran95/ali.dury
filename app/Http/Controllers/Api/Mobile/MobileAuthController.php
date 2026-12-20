@@ -268,6 +268,11 @@ class MobileAuthController extends Controller
                 'expense_add' => $user->can('expense.add'),
                 'stock_transfer_create' => $user->can('stock_transfer.create'),
                 'attendance' => true,
+                // japspos has no team chat and no line message / instructions → the app hides them.
+                // Returns = web Sell Return.
+                'team_chat' => false,
+                'order_line_message' => false,
+                'sell_return' => $user->can('access_own_sell_return') || $user->can('access_sell_return'),
             ];
         } else {
             $payload['permissions'] = [

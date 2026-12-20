@@ -1138,12 +1138,14 @@ class ContactController extends Controller
 
                 $this->moduleUtil->getModuleData('after_contact_saved', ['contact' => $output['data'], 'input' => $request->input()]);
 
-                if (! empty($output['success']) && ! empty($output['data']->id)) {
-                    try {
-                        app(\App\Services\CrossStoreSyncService::class)->pushCustomer((int) $output['data']->id);
-                    } catch (\Throwable $e) {
-                        \Log::warning('Cross-store customer push failed: '.$e->getMessage());
+                // Always push update to peer (create already worked; update must too)
+                try {
+                    $syncId = (int) ($output['data']->id ?? $id);
+                    if (! empty($output['success']) && $syncId > 0) {
+                        app(\App\Services\CrossStoreSyncService::class)->pushCustomer($syncId);
                     }
+                } catch (\Throwable $e) {
+                    \Log::warning('Cross-store customer update push failed: '.$e->getMessage());
                 }
             } catch (\Exception $e) {
                 \Log::emergency('File:'.$e->getFile().'Line:'.$e->getLine().'Message:'.$e->getMessage());

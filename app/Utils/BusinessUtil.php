@@ -174,6 +174,8 @@ class BusinessUtil extends Util
                 'access_all_locations',
                 'view_own_expense',
                 'expense.add',
+                // Sales App v1.1: customer returns
+                'access_own_sell_return',
             ];
 
             foreach ($permissions as $permission) {

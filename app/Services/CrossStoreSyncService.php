@@ -123,13 +123,21 @@ class CrossStoreSyncService
             return;
         }
 
+        $contact->refresh();
+
         $mobile = $this->normalizeCustomerMobile($contact->mobile ?? '');
         $email = trim((string) ($contact->email ?? ''));
         $contactCode = trim((string) ($contact->contact_id ?? ''));
 
         // Need at least one stable match key
         if ($contactCode === '' && $mobile === '' && $email === '') {
-            return;
+            // Auto-heal blank contact_id so update/create can sync
+            $contact->contact_id = $this->nextUniqueContactCode(
+                (int) $contact->business_id,
+                (int) $contact->id
+            );
+            $contact->save();
+            $contactCode = trim((string) $contact->contact_id);
         }
 
         $groupName = null;
@@ -378,35 +386,41 @@ class CrossStoreSyncService
 
     protected function findSyncedContact(int $businessId, string $contactCode, string $mobile, string $email): ?Contact
     {
+        // Include soft-deleted so updates restore instead of creating duplicates (count mismatch).
+        $found = null;
         if ($contactCode !== '') {
-            $byCode = Contact::where('business_id', $businessId)
-                ->where('contact_id', $contactCode)
+            $found = Contact::withTrashed()
+                ->where('business_id', $businessId)
                 ->whereIn('type', ['customer', 'both'])
+                ->where('contact_id', $contactCode)
+                ->orderByDesc('id')
                 ->first();
-            if ($byCode) {
-                return $byCode;
-            }
         }
 
         $mobile = $this->normalizeCustomerMobile($mobile);
-        if ($mobile !== '') {
-            $byMobile = Contact::where('business_id', $businessId)
+        if (! $found && $mobile !== '') {
+            $found = Contact::withTrashed()
+                ->where('business_id', $businessId)
+                ->whereIn('type', ['customer', 'both'])
                 ->where('mobile', $mobile)
-                ->whereIn('type', ['customer', 'both'])
+                ->orderByDesc('id')
                 ->first();
-            if ($byMobile) {
-                return $byMobile;
-            }
         }
 
-        if ($email !== '') {
-            return Contact::where('business_id', $businessId)
+        if (! $found && $email !== '') {
+            $found = Contact::withTrashed()
+                ->where('business_id', $businessId)
+                ->whereIn('type', ['customer', 'both'])
                 ->where('email', $email)
-                ->whereIn('type', ['customer', 'both'])
+                ->orderByDesc('id')
                 ->first();
         }
 
-        return null;
+        if ($found && method_exists($found, 'trashed') && $found->trashed()) {
+            $found->restore();
+        }
+
+        return $found;
     }
 
     protected function resolveCustomerGroupId(int $businessId, ?string $name): ?int
