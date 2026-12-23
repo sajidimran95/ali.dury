@@ -47,6 +47,7 @@ use App\Http\Controllers\ReportController;
 use App\Http\Controllers\Restaurant;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\SalesCommissionAgentController;
+use App\Http\Controllers\SalesDetailsReportController;
 use App\Http\Controllers\SalesOrderController;
 use App\Http\Controllers\FulfillmentController;
 use App\Http\Controllers\SellController;
@@ -478,6 +479,9 @@ Route::middleware(['setData', 'auth', 'SetSessionData', 'language', 'timezone', 
     Route::get('/sells/convert-to-proforma/{id}', [SellPosController::class, 'convertToProforma']);
     Route::get('/sells/quotations', [SellController::class, 'getQuotations']);
     Route::get('/sells/draft-dt', [SellController::class, 'getDraftDatables']);
+    Route::get('/sales-details', [SalesDetailsReportController::class, 'index']);
+    Route::get('/sales-details/data', [SalesDetailsReportController::class, 'data']);
+    Route::get('/sales-details/export', [SalesDetailsReportController::class, 'export']);
     Route::resource('sells', SellController::class)->except(['show']);
     Route::get('/sells/{id}/quick-edit', [SellPosController::class, 'quickEdit'])->name('pos.quick-edit');
     Route::post('/sells/{id}/quick-edit', [SellPosController::class, 'quickEditSave'])->name('pos.quick-edit.save');

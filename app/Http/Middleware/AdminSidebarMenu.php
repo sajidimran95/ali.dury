@@ -1035,6 +1035,17 @@ class AdminSidebarMenu
                                     ['icon' => '', 'active' => request()->segment(2) == 'purchase-sell']
                                 );
                             }
+                            if ($is_admin || auth()->user()->can('purchase_n_sell_report.view') || auth()->user()->hasAnyPermission(['sell.view', 'direct_sell.view', 'view_own_sell_only'])) {
+                                $sub->url(
+                                    action([\App\Http\Controllers\SalesDetailsReportController::class, 'index']),
+                                    __('lang_v1.sales_details'),
+                                    [
+                                        'icon' => '',
+                                        'active' => request()->segment(1) == 'sales-details',
+                                        'data-search-terms' => 'sales details paid outstanding full report',
+                                    ]
+                                );
+                            }
                             if (auth()->user()->can('purchase_n_sell_report.view')) {
                                 $sub->url(
                                     action([\App\Http\Controllers\ReportController::class, 'sellPaymentReport']),
