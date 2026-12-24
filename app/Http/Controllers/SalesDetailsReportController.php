@@ -41,10 +41,23 @@ class SalesDetailsReportController extends Controller
             ->editColumn('transaction_date', function ($row) {
                 return $this->formatDate($row->transaction_date);
             })
-            ->addColumn('customer_name', function ($row) {
-                $name = trim((string) ($row->supplier_business_name ?: $row->name));
+            ->editColumn('invoice_no', function ($row) {
+                $invoice = e($row->invoice_no);
+                if (! $this->canViewSell()) {
+                    return $invoice;
+                }
 
-                return $name !== '' ? $name : '—';
+                return '<a href="#" data-href="'.action([\App\Http\Controllers\SellController::class, 'show'], [$row->id]).'" class="btn-modal sales-details-invoice-link" data-container=".view_modal">'.$invoice.'</a>';
+            })
+            ->addColumn('customer_name', function ($row) {
+                $name = $this->customerDisplayName($row);
+
+                return $name !== '' ? e($name) : '—';
+            })
+            ->addColumn('bill_to_name', function ($row) {
+                $name = $this->billToDisplayName($row);
+
+                return $name !== '' ? e($name) : '—';
             })
             ->editColumn('payment_status', function ($row) {
                 return view('sell.partials.payment_status', [
@@ -67,12 +80,37 @@ class SalesDetailsReportController extends Controller
                 $q->where(function ($inner) use ($keyword) {
                     $inner->where('contacts.name', 'like', "%{$keyword}%")
                         ->orWhere('contacts.supplier_business_name', 'like', "%{$keyword}%")
-                        ->orWhere('contacts.mobile', 'like', "%{$keyword}%");
+                        ->orWhere('contacts.mobile', 'like', "%{$keyword}%")
+                        ->orWhere('transactions.invoice_bill_name', 'like', "%{$keyword}%");
                 });
             })
             ->orderColumn('customer_name', 'contacts.name $1')
+            ->filterColumn('bill_to_name', function ($q, $keyword) {
+                $q->where(function ($inner) use ($keyword) {
+                    $inner->where('transactions.invoice_bill_name', 'like', "%{$keyword}%")
+                        ->orWhere(function ($fallback) use ($keyword) {
+                            $fallback->where(function ($blank) {
+                                $blank->whereNull('transactions.invoice_bill_name')
+                                    ->orWhereRaw("TRIM(transactions.invoice_bill_name) = ''");
+                            })->where(function ($name) use ($keyword) {
+                                $name->where('contacts.name', 'like', "%{$keyword}%")
+                                    ->orWhere('contacts.supplier_business_name', 'like', "%{$keyword}%");
+                            });
+                        });
+                });
+            })
+            ->orderColumn('bill_to_name', "COALESCE(NULLIF(TRIM(transactions.invoice_bill_name), ''), NULLIF(TRIM(contacts.supplier_business_name), ''), contacts.name) $1")
             ->orderColumn('outstanding', '(transactions.final_total - COALESCE((SELECT SUM(IF(TP.is_return = 1,-1*TP.amount,TP.amount)) FROM transaction_payments AS TP WHERE TP.transaction_id=transactions.id),0)) $1')
-            ->rawColumns(['payment_status', 'final_total', 'total_paid', 'outstanding'])
+            ->setRowAttr([
+                'data-href' => function ($row) {
+                    if (! $this->canViewSell()) {
+                        return '';
+                    }
+
+                    return action([\App\Http\Controllers\SellController::class, 'show'], [$row->id]);
+                },
+            ])
+            ->rawColumns(['invoice_no', 'customer_name', 'bill_to_name', 'payment_status', 'final_total', 'total_paid', 'outstanding'])
             ->with(['totals' => $totals])
             ->make(true);
     }
@@ -98,12 +136,13 @@ class SalesDetailsReportController extends Controller
             ->map(function ($row) {
                 $sales = (float) $row->final_total;
                 $paid = (float) $row->total_paid;
-                $name = trim((string) ($row->supplier_business_name ?: $row->name));
+                $name = $this->customerDisplayName($row);
 
                 return [
                     $this->formatDate($row->transaction_date),
                     (string) $row->invoice_no,
                     $name,
+                    $this->billToDisplayName($row),
                     (string) ($row->mobile ?? ''),
                     (string) ($row->location_name ?? ''),
                     ucfirst((string) $row->payment_status),
@@ -150,15 +189,24 @@ class SalesDetailsReportController extends Controller
             fputcsv($out, ['How many sales', 'How much sales', 'How many paid', 'How much was paid', 'How many outstanding', 'How much is outstanding']);
             fputcsv($out, [$totals['invoice_count'], $totals['sales'], $totals['paid_count'], $totals['paid'], $totals['outstanding_count'], $totals['outstanding']]);
             fputcsv($out, []);
-            fputcsv($out, ['Date', 'Invoice No', 'Customer', 'Mobile', 'Location', 'Payment Status', 'Sales', 'Paid', 'Outstanding']);
+            fputcsv($out, ['Date', 'Invoice No', 'Customer', 'Bill to Name', 'Mobile', 'Location', 'Payment Status', 'Sales', 'Paid', 'Outstanding']);
             foreach ($rows as $row) {
                 fputcsv($out, $row);
             }
-            fputcsv($out, ['', '', '', '', '', 'TOTAL', $totals['sales'], $totals['paid'], $totals['outstanding']]);
+            fputcsv($out, ['', '', '', '', '', '', 'TOTAL', $totals['sales'], $totals['paid'], $totals['outstanding']]);
             fclose($out);
         }, $filename, [
             'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
+    }
+
+    protected function canViewSell(): bool
+    {
+        return $this->businessUtil->is_admin(auth()->user())
+            || auth()->user()->can('sell.view')
+            || auth()->user()->can('direct_sell.view')
+            || auth()->user()->can('direct_sell.access')
+            || auth()->user()->can('view_own_sell_only');
     }
 
     protected function authorizeReport(): void
@@ -196,6 +244,7 @@ class SalesDetailsReportController extends Controller
                 'transactions.id',
                 'transactions.transaction_date',
                 'transactions.invoice_no',
+                'transactions.invoice_bill_name',
                 'transactions.payment_status',
                 'transactions.final_total',
                 'contacts.name',
@@ -293,6 +342,21 @@ class SalesDetailsReportController extends Controller
             'paid' => round((float) ($row->paid ?? 0), 4),
             'outstanding' => round((float) ($row->outstanding ?? 0), 4),
         ];
+    }
+
+    protected function customerDisplayName($row): string
+    {
+        return trim((string) ($row->supplier_business_name ?: $row->name));
+    }
+
+    protected function billToDisplayName($row): string
+    {
+        $billName = trim((string) ($row->invoice_bill_name ?? ''));
+        if ($billName !== '') {
+            return $billName;
+        }
+
+        return $this->customerDisplayName($row);
     }
 
     protected function formatDate($value): string

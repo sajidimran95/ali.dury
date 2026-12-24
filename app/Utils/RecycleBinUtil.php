@@ -299,10 +299,13 @@ class RecycleBinUtil
         }
 
         if ($transaction->status != 'draft') {
-            // Stock was put back for every line on delete -> take it out again.
-            foreach ($transaction->sell_lines as $sl) {
-                if ($sl->quantity != 0) {
-                    $productUtil->decreaseProductQuantity($sl->product_id, $sl->variation_id, $transaction->location_id, $sl->quantity);
+            // Stock was put back on delete only for a finalized invoice.
+            // Sales order delete leaves stock unchanged, so restore must not deduct it.
+            if ($transaction->type == 'sell' && $transaction->status == 'final') {
+                foreach ($transaction->sell_lines as $sl) {
+                    if ($sl->quantity != 0) {
+                        $productUtil->decreaseProductQuantity($sl->product_id, $sl->variation_id, $transaction->location_id, $sl->quantity);
+                    }
                 }
             }
 

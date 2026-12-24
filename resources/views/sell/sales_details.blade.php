@@ -46,6 +46,12 @@
                 grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
             }
         }
+        #sales_details_table tbody tr {
+            cursor: pointer;
+        }
+        #sales_details_table .sales-details-invoice-link {
+            font-weight: 600;
+        }
     </style>
 @endsection
 
@@ -149,12 +155,13 @@
         </div>
 
         @component('components.widget', ['class' => 'box-primary', 'title' => __('lang_v1.sales_details')])
-            <table class="table table-bordered table-striped" id="sales_details_table">
+            <table class="table table-bordered table-striped ajax_view" id="sales_details_table">
                 <thead>
                     <tr>
                         <th>@lang('messages.date')</th>
                         <th>@lang('sale.invoice_no')</th>
                         <th>@lang('sale.customer_name')</th>
+                        <th>Bill to Name</th>
                         <th>@lang('lang_v1.contact_no')</th>
                         <th>@lang('sale.location')</th>
                         <th>@lang('sale.payment_status')</th>
@@ -166,7 +173,7 @@
                 <tbody></tbody>
                 <tfoot>
                     <tr class="bg-gray font-17 footer-total text-center">
-                        <td colspan="6"><strong>@lang('sale.total'):</strong></td>
+                        <td colspan="7"><strong>@lang('sale.total'):</strong></td>
                         <td><span class="display_currency" id="sales_details_footer_sales" data-currency_symbol="true" data-orig-value="0">0</span></td>
                         <td><span class="display_currency" id="sales_details_footer_paid" data-currency_symbol="true" data-orig-value="0">0</span></td>
                         <td><span class="display_currency" id="sales_details_footer_outstanding" data-currency_symbol="true" data-orig-value="0">0</span></td>
@@ -256,6 +263,7 @@
                     { data: 'transaction_date', name: 'transactions.transaction_date' },
                     { data: 'invoice_no', name: 'transactions.invoice_no' },
                     { data: 'customer_name', name: 'customer_name' },
+                    { data: 'bill_to_name', name: 'transactions.invoice_bill_name' },
                     { data: 'mobile', name: 'contacts.mobile' },
                     { data: 'location_name', name: 'bl.name' },
                     { data: 'payment_status', name: 'transactions.payment_status' },

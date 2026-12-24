@@ -225,6 +225,9 @@ class SellController extends Controller
             $only_shipments = request()->only_shipments == 'true' ? true : false;
 
             $datatable = Datatables::of($sells)
+                ->filter(function ($query) {
+                    $this->applySellListKeywordSearch($query, request()->input('search.value'));
+                })
                 ->addColumn(
                     'action',
                     function ($row) use ($only_shipments, $is_admin, $sale_type, $is_zatca, $business_id) {
@@ -585,10 +588,12 @@ class SellController extends Controller
 
             $rawColumns = ['final_total', 'action', 'total_paid', 'total_remaining', 'payment_status', 'invoice_no', 'order_source', 'sale_channel', 'discount_amount', 'tax_amount', 'total_before_tax', 'shipping_status', 'types_of_service_name', 'payment_methods', 'return_due', 'conatct_name', 'status', 'zatca_status', 'converted_invoice'];
 
-            return $datatable->rawColumns($rawColumns)
-                      ->skipTotalRecords()
-                      ->setFilteredRecords($total_records)
-                      ->make(true);
+            $datatable = $datatable->rawColumns($rawColumns);
+            if (trim((string) request()->input('search.value')) === '') {
+                $datatable->skipTotalRecords()->setFilteredRecords($total_records);
+            }
+
+            return $datatable->make(true);
         }
 
         $business_locations = BusinessLocation::forDropdown($business_id, false);
@@ -1009,14 +1014,6 @@ class SellController extends Controller
     {
         if (! auth()->user()->can('direct_sell.update') && ! SalesOrderPermission::canUpdateAny(auth()->user())) {
             abort(403, 'Unauthorized action.');
-        }
-
-        //Check if the transaction can be edited or not.
-        $edit_days = request()->session()->get('business.transaction_edit_days');
-        if (! $this->transactionUtil->canBeEdited($id, $edit_days)) {
-            return back()
-                ->with('status', ['success' => 0,
-                    'msg' => __('messages.transaction_edit_not_allowed', ['days' => $edit_days]), ]);
         }
 
         //Check if return exist then not allowed
@@ -1970,6 +1967,60 @@ class SellController extends Controller
      *
      * $for_count=true omits HAVING that depends on selected aliases.
      */
+    /**
+     * Match order list search against invoice, customer, phone, and amount fields.
+     * Currency symbols and thousand separators are ignored so "$ 2,120.14" finds 2120.14.
+     */
+    protected function applySellListKeywordSearch($query, $keyword)
+    {
+        $keyword = trim((string) $keyword);
+        if ($keyword === '') {
+            return;
+        }
+
+        $like = '%'.$keyword.'%';
+        $numeric = preg_replace('/[^0-9.]/', '', $keyword);
+        $numeric = is_string($numeric) ? trim($numeric, '.') : '';
+        $digits = preg_replace('/\D+/', '', $keyword);
+        $digits = is_string($digits) ? $digits : '';
+        $paidSql = 'COALESCE((SELECT SUM(IF(TP.is_return = 1, -1 * TP.amount, TP.amount)) FROM transaction_payments AS TP WHERE TP.transaction_id = transactions.id), 0)';
+
+        $query->where(function ($q) use ($like, $numeric, $digits, $paidSql) {
+            $q->where('transactions.invoice_no', 'like', $like)
+                ->orWhere('contacts.name', 'like', $like)
+                ->orWhere('contacts.supplier_business_name', 'like', $like)
+                ->orWhere('contacts.mobile', 'like', $like)
+                ->orWhere('contacts.contact_id', 'like', $like)
+                ->orWhere('bl.name', 'like', $like)
+                ->orWhere('transactions.payment_status', 'like', $like)
+                ->orWhere('transactions.status', 'like', $like)
+                ->orWhere('transactions.shipping_status', 'like', $like)
+                ->orWhere('transactions.transaction_date', 'like', $like)
+                ->orWhere('transactions.additional_notes', 'like', $like)
+                ->orWhere('transactions.staff_note', 'like', $like)
+                ->orWhere('transactions.shipping_details', 'like', $like)
+                ->orWhereRaw("CONCAT(COALESCE(u.surname, ''), ' ', COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, '')) LIKE ?", [$like]);
+
+            if (\Illuminate\Support\Facades\Schema::hasColumn('transactions', 'invoice_bill_name')) {
+                $q->orWhere('transactions.invoice_bill_name', 'like', $like);
+            }
+
+            if ($digits !== '') {
+                $q->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(contacts.mobile, ''), '-', ''), ' ', ''), '+', ''), '.', '') LIKE ?", ['%'.$digits.'%'])
+                    ->orWhere('transactions.invoice_no', 'like', '%'.$digits.'%');
+            }
+
+            if ($numeric !== '' && preg_match('/\d/', $numeric)) {
+                $amountLike = '%'.$numeric.'%';
+                $q->orWhereRaw('CAST(transactions.final_total AS CHAR) LIKE ?', [$amountLike])
+                    ->orWhereRaw('CAST('.$paidSql.' AS CHAR) LIKE ?', [$amountLike])
+                    ->orWhereRaw('CAST((transactions.final_total - '.$paidSql.') AS CHAR) LIKE ?', [$amountLike])
+                    ->orWhereRaw('CAST(COALESCE(tsl_agg.so_qty_remaining, 0) AS CHAR) LIKE ?', [$amountLike])
+                    ->orWhereRaw('CAST(COALESCE(tsl_agg.total_items, 0) AS CHAR) LIKE ?', [$amountLike]);
+            }
+        });
+    }
+
     protected function applySellListFilters($query, $business_id, $sale_type, $for_count = false)
     {
         // Exclude project invoices from sell list

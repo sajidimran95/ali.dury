@@ -513,7 +513,9 @@ class TransactionUtil extends Util
             $combo_delete_lines = TransactionSellLine::whereIn('parent_sell_line_id', $deleted_lines)->where('children_type', 'combo')->select('id')->get()->toArray();
             $deleted_lines = array_merge($deleted_lines, $combo_delete_lines);
 
-            $adjust_qty = $status_before == 'draft' ? false : true;
+            // Only a finalized invoice has already deducted stock.
+            // Sales orders use ordered/partial/completed and must not restock.
+            $adjust_qty = $status_before == 'final';
 
             $this->deleteSellLines($deleted_lines, $location_id, $adjust_qty);
         }
@@ -634,8 +636,8 @@ class TransactionUtil extends Util
 
         $old_qty = $sell_line->quantity;
         $edit_ids[] = $product['transaction_sell_lines_id'];
-        //Adjust quanity
-        if ($status_before != 'draft') {
+        //Adjust quanity. Sales orders never deducted stock, so qty edits must not move it.
+        if ($status_before == 'final') {
             $new_qty = $this->num_uf($product['quantity']) * $multiplier;
             $difference = $sell_line->quantity - $new_qty;
             $this->adjustQuantity($location_id, $product['product_id'], $product['variation_id'], $difference);
@@ -705,7 +707,7 @@ class TransactionUtil extends Util
                 $edit_ids[] = $combo_line['transaction_sell_lines_id'];
             }
 
-            $adjust_stock = ($status_before != 'draft');
+            $adjust_stock = ($status_before == 'final');
             $this->updateEditedSellLineCombo($product['combo'], $location_id, $adjust_stock);
         }
 
@@ -5149,9 +5151,12 @@ class TransactionUtil extends Util
                 $transaction_payments = $transaction->payment_lines;
                 $deleted_sell_lines = $transaction->sell_lines;
                 $deleted_sell_lines_ids = $deleted_sell_lines->pluck('id')->toArray();
+                // Restock only when this document previously deducted stock.
+                $adjust_qty = $transaction->type == 'sell' && $transaction->status == 'final';
                 $this->deleteSellLines(
                     $deleted_sell_lines_ids,
-                    $transaction->location_id
+                    $transaction->location_id,
+                    $adjust_qty
                 );
 
                 $this->updateCustomerRewardPoints($transaction->contact_id, 0, $transaction->rp_earned, 0, $transaction->rp_redeemed);

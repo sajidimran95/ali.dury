@@ -1196,14 +1196,6 @@ class SellPosController extends Controller
             return $this->moduleUtil->expiredResponse();
         }
 
-        //Check if the transaction can be edited or not.
-        $edit_days = request()->session()->get('business.transaction_edit_days');
-        if (!$this->transactionUtil->canBeEdited($id, $edit_days)) {
-            return back()
-                ->with('status', ['success' => 0,
-                    'msg' => __('messages.transaction_edit_not_allowed', ['days' => $edit_days])]);
-        }
-
         //Check if there is a open register, if no then redirect to Create Register screen.
         if ($this->cashRegisterUtil->countOpenedRegister() == 0) {
             return redirect()->action([\App\Http\Controllers\CashRegisterController::class, 'create']);
@@ -4216,11 +4208,6 @@ class SellPosController extends Controller
 
         if ($this->moduleUtil->isModuleInstalled('ZatcaIntegrationKsa') && ($transaction->zatca_status ?? null) === 'success') {
             return __('lang_v1.invoice_synced_to_zatca_cannot_be_edited');
-        }
-
-        $edit_days = request()->session()->get('business.transaction_edit_days');
-        if (! $this->transactionUtil->canBeEdited($transaction->id, $edit_days)) {
-            return __('messages.transaction_edit_not_allowed', ['days' => $edit_days]);
         }
 
         if ($transaction->type === 'sell' && $this->transactionUtil->isReturnExist($transaction->id)) {

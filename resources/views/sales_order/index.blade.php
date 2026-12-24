@@ -92,6 +92,7 @@
                         <th>@lang('lang_v1.shipping_status')</th>
                         <th>@lang('lang_v1.quantity_remaining')</th>
                         <th>@lang('lang_v1.added_by')</th>
+                        <th>@lang('sale.total_amount')</th>
                         <th>@lang('sale.invoice_no')</th>
                     </tr>
                 </thead>
@@ -129,7 +130,8 @@ $(document).ready( function(){
         "ajax": {
             "url": '/sells?sale_type=sales_order',
             "data": function ( d ) {
-                if($('#sell_list_filter_date_range').val()) {
+                var hasSearch = d.search && d.search.value && String(d.search.value).trim() !== '';
+                if(!hasSearch && $('#sell_list_filter_date_range').val()) {
                     var start = $('#sell_list_filter_date_range').data('daterangepicker').startDate.format('YYYY-MM-DD');
                     var end = $('#sell_list_filter_date_range').data('daterangepicker').endDate.format('YYYY-MM-DD');
                     d.start_date = start;
@@ -173,6 +175,7 @@ $(document).ready( function(){
             { data: 'shipping_status', name: 'shipping_status'},
             { data: 'so_qty_remaining', name: 'so_qty_remaining', "searchable": false},
             { data: 'added_by', name: 'u.first_name'},
+            { data: 'final_total', name: 'final_total'},
             { data: 'converted_invoice', name: 'converted_invoice', orderable: false, searchable: false},
         ]
     });
